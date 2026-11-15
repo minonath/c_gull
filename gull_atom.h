@@ -176,6 +176,13 @@ static inline void * _atom_set_v5(atom * _atom, void * _value) {
 #define _atom_get_pair_value _atom_get_a6
 #define _atom_set_pair_value _atom_set_a6
 
+#define _atom_get_lisp_previous _atom_get_a3
+#define _atom_set_lisp_previous _atom_set_a3
+#define _atom_get_lisp_one _atom_get_a5
+#define _atom_set_lisp_one _atom_set_a5
+#define _atom_get_lisp_two _atom_get_a6
+#define _atom_set_lisp_two _atom_set_a6
+
 #define _atom_get_extra_used _atom_get_s3
 #define _atom_set_extra_used _atom_set_s3
 #define _atom_get_extra_address _atom_get_v5

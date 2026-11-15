@@ -12,8 +12,6 @@ int _index_of(atom ** _list, atom * _one, int _limit) {
     return -1;
 }
 
-
-
 void _loop_cache_print_inner(atom * _node, size_t * _count) {
     if (_atom_get_node_left(_node)) {
         _loop_cache_print_inner(_atom_get_node_left(_node), _count);
@@ -176,7 +174,7 @@ void gull_list_test() {
     #define TEST (80 * MEW)
     atom * _cache[TEST] = {0};
     atom * _root = _list_allocate(_process, 0);
-    
+
     printf("\n+++++++++++++++++%ld\n", _process->_page_used);
     for (int _i = 0; _i < TEST; _i ++) {
         _cache[_i] = _list_allocate(_process, 0);

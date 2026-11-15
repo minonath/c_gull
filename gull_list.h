@@ -15,10 +15,13 @@ static inline atom * _list_allocate(page * _thread, size_t _size) {
 
 static inline atom * _list_append(
         page * _thread, atom * _list, atom * _value) {
-    // printf(">>> %p\n", _value);
     _cache_push(_thread, _list, atom *, _value);
     _reference_increase(_thread, _list, _value);
     return _value;
+}
+
+static inline size_t _list_size(atom * _atom) {
+    return _atom_get_extra_used(_atom) / sizeof(atom *);
 }
 
 // static inline atom * _list_pop(page * _thread, atom * _cache) {
@@ -26,40 +29,22 @@ static inline atom * _list_append(
 //     _atom_reference_decrease(_r);
 //     return _r;
 // }
-//
-// static inline atom * _list_insert(
-//         page * _thread, atom * _list, atom * _value, size_t _index) {
-//     size_t _list_push_old = _atom_get_extra_used(_list);
-//     size_t _list_push_new = _list_push_old + sizeof(atom *);
-//     _cache_expand(thread, _list, _list_push_new);
-//     atom ** _address = (atom **) _atom_get_extra_address(_list);
-//     size_t _cur = _list_push_old / sizeof(atom *);
-//     if (_cur > _index) {
-//         do {
-//             size_t _sub = _cur - 1;
-//             _address[_cur] = _address[_sub];
-//             _cur = _sub;
-//         } while (_cur > _index);
-//         _address[_index] = _value;
-//     } else {
-//         _address[_cur] = _value;
-//     }
-//     _atom_set_extra_used(_list, _lsit_push_new);
-// }
 
-static void _list_remove(page * _thread, atom * _list, size_t _index) {
-    size_t _size = _atom_get_extra_used(_list) / sizeof(atom *) - 1;
-    if (_index > _size) return;
+// 移除成功返回 -1 (注意这里是无符号) 失败返回列表长度
+static size_t _list_remove(page * _thread, atom * _list, size_t _index) {
+    size_t _sub = _atom_get_extra_used(_list) / sizeof(atom *) - 1;
+    if (_index > _sub) return _sub + 1;
 
     atom ** _address = _atom_get_extra_address(_list);
     atom * _cache = _address[_index];
-    for (size_t _i = _index; _i < _size;) {
+    for (size_t _i = _index; _i < _sub;) {
         size_t _j = _i + 1;
         _address[_i] = _address[_j];
         _i = _j;
     }
-    _atom_set_extra_used(_list, _size * sizeof(size_t));
+    _atom_set_extra_used(_list, _sub * sizeof(size_t));
     _reference_decrease(_thread, _list, _cache);
+    return -1;
 }
 
 static size_t _list_traversal(
@@ -102,6 +87,31 @@ static void _list_release(page * _thread, atom * _atom, size_t _special) {
     // _atom_set_reference(_atom, 0);
     // _atom_set_extra_used(_atom, 0);
     _cache_release_direct(_thread, _atom);
+}
+
+// 移除成功返回 -1 (注意这里是无符号) 失败返回列表长度
+static inline size_t _list_insert(
+        page * _thread, atom * _list, atom * _value, size_t _index) {
+    size_t _list_push_old = _atom_get_extra_used(_list);
+    size_t _cur = _list_push_old / sizeof(atom *);
+
+    if (_cur < _index) return _cur;
+
+    size_t _list_push_new = _list_push_old + sizeof(atom *);
+    // 这里其实可以优化，让扩张和插入同时完成，不过太麻烦
+    _cache_expand(_thread, _list, _list_push_new);
+    _atom_set_extra_used(_list, _list_push_new);
+
+    atom ** _address = (atom **) _atom_get_extra_address(_list);
+    if (_cur != _index) {
+        do {
+            size_t _sub = _cur - 1;
+            _address[_cur] = _address[_sub];
+            _cur = _sub;
+        } while (_cur > _index);
+    }
+    _address[_index] = _value;
+    return -1;
 }
 
 #endif
