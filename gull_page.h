@@ -85,11 +85,17 @@ struct _gull_page {
     _container_release _container_releases[_TYPE_CONTAINER_SIZE];
 
     page * _threads_shared;
-    atom * _threads_by_signature; /* 线程签名储存 */
-    atom * _threads_by_name; /* 线程名称储存 */
+    atom * _threads_map;
+    // atom * _threads_by_signature; /* 线程签名储存 */
+    // atom * _threads_by_name; /* 线程名称储存 */
 
     size_t _uniform_base[2]; /* 由两个指针组成的，充当原子的地址 */
     page * _uniform_builtins; /* 内嵌容器，静态，所以可以全局访问*/
+    unsigned * _uniform_charset;
+    size_t _uniform_charset_size;
+    unsigned * _uniform_range;
+    size_t _uniform_range_size;
+    atom * _uniform_dot; /* 用于寄存点关键字 */
     atom * _uniform_keywords;
 };
 

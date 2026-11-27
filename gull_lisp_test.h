@@ -12,6 +12,14 @@ void _lisp_debug(size_t _i, atom * _lisp) {
     printf("\n");
 }
 
+void _list_print_data(atom * _list) {
+    atom ** _mew = _atom_get_extra_address(_list);
+    for (size_t _i = 0, _j = _atom_get_extra_used(_list) / sizeof(atom *); _i < _j; _i ++) {
+        printf("%p ", _mew[_i]);
+    }
+    printf("\n");
+}
+
 void gull_lisp_test() {
     page * _process = _page_allocate_process(_PAGE_SIZE_64K, 12);
     
@@ -112,6 +120,16 @@ void gull_lisp_test() {
         _lisp_debug(_i, _test[0]);
         printf("___________\n");
     }
+
+    atom * _l = _lisp_to_list(_process, _test[0], 1);
+    _atom_increase_reference(_l);
+    _list_print_data(_l);
+
+    atom * _p = _lisp_from_list(_process, _l, 0);
+    _atom_increase_reference(_p);
+    _lisp_debug(0, _p);
+    _reference_decrease(_process, 0, _p);
+    _reference_decrease(_process, 0, _l);
 
     for (int _i = 0; _i < LLL; _i ++) {
         _reference_decrease(_process, 0, _test[_i]);

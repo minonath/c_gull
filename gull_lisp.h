@@ -291,4 +291,46 @@ static size_t _lisp_insert(page * _thread, atom * _lisp, atom * _value, size_t _
     _reference_increase(_thread, _lisp, _value);
 }
 
+static atom * _lisp_to_list(page * _thread, atom * _lisp, size_t _reverse) {
+    size_t _size = _lisp_size(_lisp) * sizeof(atom *);
+
+    atom * _list = _list_allocate(_thread, _size);
+    atom ** _address = _atom_get_extra_address(_list);
+    size_t _i = 0;
+    if (_reverse) {
+        _lisp_iter_1(_lisp, _keep, _one, {
+            _address[_i] = _one;
+            _atom_increase_reference(_one);
+            _i += 1;
+        });
+    } else {
+        _lisp_iter_r(_lisp, _keep, _one, {
+            _address[_i] = _one;
+            _atom_increase_reference(_one);
+            _i += 1;
+        });
+    }
+    _atom_set_extra_used(_list, _size);
+    return _list;
+}
+
+static atom * _lisp_from_list(page * _thread, atom * _list, size_t _reverse) {
+    atom * _lisp = _lisp_allocate(_thread);
+
+    size_t _size = _atom_get_extra_used(_list) / sizeof(atom *);
+    atom ** _address = _atom_get_extra_address_block(_thread, _list);
+
+    if (_reverse) {
+        for (size_t _i = _size - 1; _i >= 0; _i --) {
+            _lisp_append(_thread, _lisp, _address[_i]);
+        }
+    } else {
+        for (size_t _i = 0; _i < _size; _i ++) {
+            _lisp_append(_thread, _lisp, _address[_i]);
+        }
+    }
+    _atom_set_extra_address_unblock(_thread, _list);
+    return _lisp;
+}
+
 #endif

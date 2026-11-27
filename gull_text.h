@@ -6,8 +6,6 @@
 #include "gull_cache.h"
 #include "gull_text_printable.h"
 
-static atom * _text_output(page * _thread, atom * _atom);
-
 static atom * _text_build(
         page * _thread, size_t _size, size_t _protect, char * _string) {
     atom * _text;
@@ -44,38 +42,6 @@ static inline size_t _text_brief_count(char * _address) {
         }
     }
     return 15;
-}
-
-static atom * _text_clone(page * _thread, atom * _text) {
-    size_t _info = _atom_get_info(_text);
-    char * _address;
-    size_t _size, _protect;
-
-    #if (defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64)
-        if (_info == _TYPE_INFO_BRIEF_64) {
-            _protect = _atom_get_brief_protect(_text);
-            _address = _atom_get_brief_address(_text);
-            _size = _text_brief_count(_address);
-            return _text_build(_thread, _size, _protect, _address);
-        } else
-    #endif
-    if (_info == _TYPE_INFO_FULL) {
-        #if !((defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64))
-            if (_atom_get_type(_text) == _TYPE_BRIEF) {
-                _protect = _atom_get_brief_protect(_text);
-                _address = _atom_get_brief_address(_text);
-                _size = _text_brief_count(_address);
-                return _text_build(_thread, _size, _protect, _address);
-            } else
-        #endif
-        if (_atom_get_type(_text) == _TYPE_TEXT) {
-            _protect = _atom_get_text_protect(_text);
-            _address = _atom_get_extra_address(_text);
-            _size = _atom_get_extra_used(_text);
-            return _text_build(_thread, _size, _protect, _address);
-        }
-    }
-    return _text_clone(_thread, _text_output(_thread, _text));
 }
 
 static size_t _text_printable_contain(

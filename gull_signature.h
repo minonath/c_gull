@@ -52,8 +52,14 @@ static signature * _singature_generate(signature * _signature) {
 
 #define _SIGNATURE_SCAN (sizeof(size_t) * 8 / 6)
 
+/*
+python
+m = "0123456789-abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+"".join(b for (a, b) in sorted((((((1 + x) * x / 2) % 64) + (x / 64), m[x]) for x in range (64))))
+"01a2Ro3EfL4HBQb5vtjxm6rPKgzc7DGpZYOX8AWkJdVhn9NUuwFsCTy-eIqMSli_"
+*/
 static char _signature_base64[64] =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789_abcdefghijklmnopqrstuvwxyz";
+    "01a2Ro3EfL4HBQb5vtjxm6rPKgzc7DGpZYOX8AWkJdVhn9NUuwFsCTy-eIqMSli_";
 
 #define _SIGNATURE_PASTE                                                     \
     for (int _m = 0; _m < 5; _m ++) {                                        \
