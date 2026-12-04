@@ -1,61 +1,34 @@
-#ifndef _GULL_TEXT_HALF
-#define _GULL_TEXT_HALF 1
+#ifndef _GULL_CAST_HALF
+#define _GULL_CAST_HALF 1
 
 #include "gull_code_string.h"
 
-// 输出时会因为与关键词相同导致被文本符号包裹，采用小技巧解除
-#define _DECIMAL_POINT '.'
-
-static inline atom * _scan_allocate(page * _thread) {
-    atom * _scan = _page_allocate_double(_thread);
-    _atom_set_info(_scan, _TYPE_INFO_MISC);
-    _atom_set_a1_2(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    _atom_set_a2(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    _atom_set_a3(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    _atom_set_a4(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    _atom_set_a5(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    _atom_set_a6(_scan, _cache_allocate(_thread, sizeof(size_t)));
-    return _scan;
-}
-
-#define _scan_extra _atom_get_a1_2
-#define _scan_text _atom_get_a2
-#define _scan_unicode _atom_get_a3
-#define _scan_byte _atom_get_a4
-#define _scan_analyze _atom_get_a5
-#define _scan_temp _atom_get_a6
-
-static inline void _scan_release(page * _thread, atom * _scan) {
-    _cache_release_direct(_thread, _scan_extra(_scan));
-    _cache_release_direct(_thread, _scan_text(_scan));
-    _cache_release_direct(_thread, _scan_unicode(_scan));
-    _cache_release_direct(_thread, _scan_byte(_scan));
-    _cache_release_direct(_thread, _scan_analyze(_scan));
-    _cache_release_direct(_thread, _scan_temp(_scan));
-    _page_release_double(_thread, _scan);
-}
-
+/* 计算一段文本的包围 */
+/* 此函数会影响到 _scan_text _scan_unicode _scan_byte _scan_file */
+/* 以及 _scan_temp _scan_analyze */
 static inline size_t _scan_string(
-        page * _thread, atom * _scan, char * _buffer, size_t _length) {
+        page * _thread, char * _buffer, size_t _length) {
     if (_length == 0) return 1;
 
     page * _main = _thread->_page_main;
-    _cache_push_multi(_thread, _scan_byte(_scan), 1, _length, _buffer);
-    size_t _type, _count = 0, _max = 0, _piece = 0;
+    _text_initial_scan(_thread, 0, 0, _buffer, _length);
+    size_t _type,
+        /* 独立的计数区，防止和代码混合使用 */
+        _count = 0, _max = 0, _piece = 0;
     atom * _cache;
+
     for (; ; ) {
-        _type = _keyword_analyze(_thread, _scan_text(_scan),
-            _scan_unicode(_scan), _scan_byte(_scan), 0,
-            _main->_uniform_charset, _main->_uniform_charset_size,
-            _main->_uniform_range, _main->_uniform_range_size,
-            _main->_uniform_keywords, _scan_analyze(_scan), _scan_temp(_scan));
-        _cache = _type == _KEYWORD_TEXT ? _scan_temp(_scan) : _scan_analyze(_scan);
+        _type = _keyword_analyze(_thread);
+        _cache = _type == _KEYWORD_TEXT ?
+            _thread->_scan_temp : _thread->_scan_analyze;
         if (_type == _KEYWORD_EOF) {
-            if (_count != -1 && _count > _max) _max = _count;
+            if (_count != -1 && _count > _max)
+                _max = _count;
             return _piece == 1 ? 0 : _max + 1;
         } else if (_type == _KEYWORD_SEPARATOR) {
             _piece += 2;
-            if (_count != -1 && _count > _max) _max = _count;
+            if (_count != -1 && _count > _max)
+                _max = _count;
             _count = 0;
         } else if (_type == _KEYWORD_WORD && _count != -1) {
             _piece += 2;
@@ -66,7 +39,8 @@ static inline size_t _scan_string(
             } else {
                 _piece += 2;
             }
-            if (_count != -1 && _count > _max) _max = _count;
+            if (_count != -1 && _count > _max)
+                _max = _count;
             _count = -1;
         }
         _cache_clear(_cache);
@@ -74,31 +48,32 @@ static inline size_t _scan_string(
 }
 
 static void _atom_to_string_wrap(
-        page * _thread, atom * _keywords, atom * _scan,
-        atom * _string, char * _data, size_t _length) {
-    size_t _time = _scan_string(_thread, _scan, _data, _length);
+        page * _thread, atom * _keywords, char * _data, size_t _length) {
+    size_t _time = _scan_string(_thread, _data, _length);
 
     if (_time) {
         _CODE_TO_STRING_WORDS(_time);
         _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
-        _cache_push_multi(_thread, _string, 0, _length, _data);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _data, _length);
         _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
         _CODE_TO_STRING_WORDS(_time);
     } else {
-        _cache_push_multi(_thread, _string, 0, _length, _data);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _data, _length);
     }
 }
 
 #define _ATOM_TO_STRING_WRAP(data, length)                                       \
-    _atom_to_string_wrap(_thread, _keywords, _scan, _string, data, length)
+    _atom_to_string_wrap(_thread, _keywords, data, length)
 
-static atom * _text_build_auto(page * _thread, atom * _scan, atom * _buffer) {
+/*
+static atom * _text_build_auto(page * _thread, atom * _buffer) {
     return _text_build(_thread, _atom_get_extra_used(_buffer),
-        _scan_string(_thread, _scan, 
+        _scan_string(_thread,
             _atom_get_extra_address(_buffer),
             _atom_get_extra_used(_buffer)),
         _atom_get_extra_address(_buffer));
 }
+*/
 
 static uint64_t _cache_to_number_meow[20] = {
     1,
@@ -124,10 +99,10 @@ static uint64_t _cache_to_number_meow[20] = {
 
 #define _CACHE_PUSH_NUMBER_S(type, count)                                     \
 static void _cache_push_number_int##type(                                     \
-        page * _thread, atom * _string, int##type##_t _input) {               \
+        page * _thread, int##type##_t _input) {                               \
     if (_input < 0) {                                                         \
         _input = - _input;                                                    \
-        _cache_push_uint8(_thread, _string, '-');                             \
+        _cache_push_uint8(_thread, _thread->_scan_number, '-');               \
     }                                                                         \
     int _boolean = 0;                                                         \
     for (int _i = count; _i > 0; _i --) {                                     \
@@ -139,14 +114,14 @@ static void _cache_push_number_int##type(                                     \
         }                                                                     \
         if (_p == '0') {                                                      \
             if (_boolean) {                                                   \
-                _cache_push_uint8(_thread, _string, '0');                     \
+                _cache_push_uint8(_thread, _thread->_scan_number, '0');       \
             }                                                                 \
         } else {                                                              \
             _boolean = 1;                                                     \
-            _cache_push_uint8(_thread, _string, _p);                          \
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);            \
         }                                                                     \
     }                                                                         \
-    _cache_push_uint8(_thread, _string, _input + '0');                        \
+    _cache_push_uint8(_thread, _thread->_scan_number, _input + '0');          \
 }
 
 _CACHE_PUSH_NUMBER_S(8, 2)
@@ -156,7 +131,7 @@ _CACHE_PUSH_NUMBER_S(64, 18)
 
 #define _CACHE_PUSH_NUMBER_U(type, count)                                     \
 static void _cache_push_number_uint##type(                                    \
-        page * _thread, atom * _string, uint##type##_t _input) {              \
+        page * _thread, uint##type##_t _input) {                              \
     int _boolean = 0;                                                         \
     for (int _i = count; _i > 0; _i --) {                                     \
         uint##type##_t _m = _cache_to_number_meow[_i];                        \
@@ -167,14 +142,14 @@ static void _cache_push_number_uint##type(                                    \
         }                                                                     \
         if (_p == '0') {                                                      \
             if (_boolean) {                                                   \
-                _cache_push_uint8(_thread, _string, '0');                     \
+                _cache_push_uint8(_thread, _thread->_scan_number, '0');       \
             }                                                                 \
         } else {                                                              \
             _boolean = 1;                                                     \
-            _cache_push_uint8(_thread, _string, _p);                          \
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);            \
         }                                                                     \
     }                                                                         \
-    _cache_push_uint8(_thread, _string, _input + '0');                        \
+    _cache_push_uint8(_thread, _thread->_scan_number, _input + '0');          \
 }
 
 _CACHE_PUSH_NUMBER_U(8, 2)
@@ -182,9 +157,9 @@ _CACHE_PUSH_NUMBER_U(16, 4)
 _CACHE_PUSH_NUMBER_U(32, 9)
 _CACHE_PUSH_NUMBER_U(64, 19)
 
-static void _cache_push_number_round(page * _thread, atom * _string) {
-    char * _a = _atom_get_extra_address(_string);
-    size_t _s = _atom_get_extra_used(_string) - 1, _g;
+static void _cache_push_number_round(page * _thread) {
+    char * _a = _atom_get_extra_address(_thread->_scan_number);
+    size_t _s = _atom_get_extra_used(_thread->_scan_number) - 1, _g;
 
     if (_a[_s] >= '5') { // 进位
         for (_s --; _s > 0; _s --) {
@@ -214,7 +189,7 @@ static void _cache_push_number_round(page * _thread, atom * _string) {
             }
         }
     }
-    _atom_set_extra_used(_string, _g);
+    _atom_set_extra_used(_thread->_scan_number, _g);
 }
 
 #define _FLOAT_EXPONENT_BITS_32 8
@@ -236,7 +211,7 @@ static void _cache_push_number_round(page * _thread, atom * _string) {
 #define _FLOAT_PRECISION_64 16 /* lg(1 << 52) */
 
 static void _cache_push_number_float32(
-        page * _thread, atom * _string, uint32_t _input) {
+        page * _thread, uint32_t _input) {
     // 标准拆分，一个浮点数由正负号，阶数，尾数组成
     int32_t _sign = _input >> (_FLOAT_EXPONENT_BITS_32 + _FLOAT_MANTISSA_BITS_32);
     int32_t _exponent = (_input >> _FLOAT_MANTISSA_BITS_32) & _FLOAT_EXPONENT_MASK_32;
@@ -246,12 +221,12 @@ static void _cache_push_number_float32(
         if (_mantissa) { // 非数
             // printf("%ld\n", _mantissa);
             if ((_mantissa & _FLOAT_MANTISSA_1_32) == 0) // 信号异常
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_multi(_thread, _string, 0, 3, "nan");
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_multi(_thread, _thread->_scan_number, 0, "nan", 3);
         } else { // 无穷
             if (_sign)
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_multi(_thread, _string, 0, 3, "inf");
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_multi(_thread, _thread->_scan_number, 0, "inf", 3);
         }
         return;
     } else if (_exponent) { // 普通浮点数
@@ -270,8 +245,8 @@ static void _cache_push_number_float32(
             _exponent = 1 - _FLOAT_BIAS_32 - _FLOAT_MANTISSA_BITS_32;
         } else { // 是零
             if (_sign)
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_uint8(_thread, _string, '0');
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_uint8(_thread, _thread->_scan_number, '0');
             return;
         }
     }
@@ -312,7 +287,7 @@ static void _cache_push_number_float32(
     _exponent = _offset + _meow;
 
     if (_sign)
-        _cache_push_uint8(_thread, _string, '-');
+        _cache_push_uint8(_thread, _thread->_scan_number, '-');
     // printf("2-meow %d %d %d %d %ld\n", _sign, _exponent, _offset, _meow, _mantissa);
     // 标准输出会将小于 -4 和大于精度位数的值以科学计数法输出
     if (_exponent < -4 || _exponent > _FLOAT_PRECISION_32) {
@@ -324,17 +299,17 @@ static void _cache_push_number_float32(
                 _mantissa -= _m;
                 _p += 1;
             }
-            _cache_push_uint8(_thread, _string, _p);
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);
             if (_i == _meow) {
-                _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
+                _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
             }
         }
-        _cache_push_number_round(_thread, _string);
-        _cache_push_uint8(_thread, _string, 'e');
+        _cache_push_number_round(_thread);
+        _cache_push_uint8(_thread, _thread->_scan_number, 'e');
         if (_exponent > 0) {
-            _cache_push_uint8(_thread, _string, '+');
+            _cache_push_uint8(_thread, _thread->_scan_number, '+');
         } else {
-            _cache_push_uint8(_thread, _string, '-');
+            _cache_push_uint8(_thread, _thread->_scan_number, '-');
             _exponent = -_exponent;
         }
         for (_meow = 5; _meow > 0; _meow --) {
@@ -350,15 +325,15 @@ static void _cache_push_number_float32(
                 _exponent -= _m;
                 _p += 1;
             }
-            _cache_push_uint8(_thread, _string, _p);
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);
         }
-        _cache_push_uint8(_thread, _string, _exponent + '0');                        \
+        _cache_push_uint8(_thread, _thread->_scan_number, _exponent + '0');                        \
     } else {
         if (_exponent < 0) {
-            _cache_push_uint8(_thread, _string, '0');
-            _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
+            _cache_push_uint8(_thread, _thread->_scan_number, '0');
+            _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
             for (_exponent += 1; _exponent < 0; _exponent ++)
-                _cache_push_uint8(_thread, _string, '0');
+                _cache_push_uint8(_thread, _thread->_scan_number, '0');
             for (int32_t _i = _meow, _j = _meow - _FLOAT_PRECISION_32;
                     _i >= _j; _i --) {
                 uint32_t _m = _cache_to_number_meow[_i];
@@ -367,7 +342,7 @@ static void _cache_push_number_float32(
                     _mantissa -= _m;
                     _p += 1;
                 }
-                _cache_push_uint8(_thread, _string, _p);
+                _cache_push_uint8(_thread, _thread->_scan_number, _p);
             }
         } else {
             // for (int _i = _meow; _i > 0; _i --) {
@@ -381,16 +356,16 @@ static void _cache_push_number_float32(
                 }
                 _exponent -= 1;
                 if (_exponent == -2)
-                    _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
-                _cache_push_uint8(_thread, _string, _p);
+                    _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
+                _cache_push_uint8(_thread, _thread->_scan_number, _p);
             }
         }
-        _cache_push_number_round(_thread, _string);
+        _cache_push_number_round(_thread);
     }
 }
 
 static void _cache_push_number_float64(
-        page * _thread, atom * _string, uint64_t _input) {
+        page * _thread, uint64_t _input) {
     int32_t _sign = _input >> (_FLOAT_EXPONENT_BITS_64 + _FLOAT_MANTISSA_BITS_64);
     int32_t _exponent = (_input >> _FLOAT_MANTISSA_BITS_64) & _FLOAT_EXPONENT_MASK_64;
     uint64_t _mantissa = _input & _FLOAT_MANTISSA_MASK_64;
@@ -398,12 +373,12 @@ static void _cache_push_number_float64(
     if (_exponent == _FLOAT_EXPONENT_MASK_64) {
         if (_mantissa) { // 非数
             if ((_mantissa & _FLOAT_MANTISSA_1_64) == 0) // 信号异常
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_multi(_thread, _string, 0, 3, "nan");
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_multi(_thread, _thread->_scan_number, 0, "nan", 3);
         } else { // 无穷
             if (_sign)
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_multi(_thread, _string, 0, 3, "inf");
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_multi(_thread, _thread->_scan_number, 0, "inf", 3);
         }
         return;
     } else if (_exponent) { // 普通浮点数
@@ -414,8 +389,8 @@ static void _cache_push_number_float64(
             _exponent = 1 - _FLOAT_BIAS_64 - _FLOAT_MANTISSA_BITS_64;
         } else { // 是零
             if (_sign)
-                _cache_push_uint8(_thread, _string, '-');
-            _cache_push_uint8(_thread, _string, '0');
+                _cache_push_uint8(_thread, _thread->_scan_number, '-');
+            _cache_push_uint8(_thread, _thread->_scan_number, '0');
             return;
         }
     }
@@ -452,7 +427,7 @@ static void _cache_push_number_float64(
     _exponent = _offset + _meow;
 
     if (_sign)
-        _cache_push_uint8(_thread, _string, '-');
+        _cache_push_uint8(_thread, _thread->_scan_number, '-');
 
     if (_exponent < -4 || _exponent > _FLOAT_PRECISION_64) {
         for (int32_t _i = _meow, _j = _meow - _FLOAT_PRECISION_64;
@@ -463,17 +438,17 @@ static void _cache_push_number_float64(
                 _mantissa -= _m;
                 _p += 1;
             }
-            _cache_push_uint8(_thread, _string, _p);
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);
             if (_i == _meow) {
-                _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
+                _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
             }
         }
-        _cache_push_number_round(_thread, _string);
-        _cache_push_uint8(_thread, _string, 'e');
+        _cache_push_number_round(_thread);
+        _cache_push_uint8(_thread, _thread->_scan_number, 'e');
         if (_exponent > 0) {
-            _cache_push_uint8(_thread, _string, '+');
+            _cache_push_uint8(_thread, _thread->_scan_number, '+');
         } else {
-            _cache_push_uint8(_thread, _string, '-');
+            _cache_push_uint8(_thread, _thread->_scan_number, '-');
             _exponent = -_exponent;
         }
         for (_meow = 5; _meow > 0; _meow --) {
@@ -489,15 +464,15 @@ static void _cache_push_number_float64(
                 _exponent -= _m;
                 _p += 1;
             }
-            _cache_push_uint8(_thread, _string, _p);
+            _cache_push_uint8(_thread, _thread->_scan_number, _p);
         }
-        _cache_push_uint8(_thread, _string, _exponent + '0');                        \
+        _cache_push_uint8(_thread, _thread->_scan_number, _exponent + '0');                        \
     } else {
         if (_exponent < 0) {
-            _cache_push_uint8(_thread, _string, '0');
-            _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
+            _cache_push_uint8(_thread, _thread->_scan_number, '0');
+            _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
             for (_exponent += 1; _exponent < 0; _exponent ++)
-                _cache_push_uint8(_thread, _string, '0');
+                _cache_push_uint8(_thread, _thread->_scan_number, '0');
             for (int32_t _i = _meow, _j = _meow - _FLOAT_PRECISION_64;
                     _i >= _j; _i --) {
                 uint64_t _m = _cache_to_number_meow[_i];
@@ -506,7 +481,7 @@ static void _cache_push_number_float64(
                     _mantissa -= _m;
                     _p += 1;
                 }
-                _cache_push_uint8(_thread, _string, _p);
+                _cache_push_uint8(_thread, _thread->_scan_number, _p);
             }
         } else {
             for (int32_t _i = _meow, _j = _meow - _FLOAT_PRECISION_64;
@@ -519,34 +494,20 @@ static void _cache_push_number_float64(
                 }
                 _exponent -= 1;
                 if (_exponent == -2)
-                    _cache_push_uint8(_thread, _string, _DECIMAL_POINT);
-                _cache_push_uint8(_thread, _string, _p);
+                    _cache_push_uint8(_thread, _thread->_scan_number, _DECIMAL_POINT);
+                _cache_push_uint8(_thread, _thread->_scan_number, _p);
             }
         }
-        _cache_push_number_round(_thread, _string);
-    }
-}
-
-static inline atom * _keyword_dot(atom * _keywords) {
-    for (;;) {
-        _keywords = _atom_get_keyword_next(_keywords);
-        if (_keywords == 0) return 0;
-        if (_atom_get_extra_used(_keywords) == 1) {
-            char * _keep = _atom_get_extra_address(_keywords);
-            if (_keep[0] == _DECIMAL_POINT) {
-                return _keywords;
-            }
-        }
+        _cache_push_number_round(_thread);
     }
 }
 
 // 特殊，扫描数字时屏蔽小数点符号
 static void _atom_to_string_wrap_number(
-        page * _thread, atom * _keywords, atom * _scan,
-        atom * _string, char * _data, size_t _length) {
-    if (_thread->_page_main->_uniform_dot) {
+        page * _thread, atom * _keywords, char * _data, size_t _length) {
+    if (_atom_get_keyword_dot(_keywords)) {
         char * _keep = _atom_get_extra_address(
-            _thread->_page_main->_uniform_dot);
+            _atom_get_keyword_dot(_keywords));
         _keep[0] = 'z';
         _ATOM_TO_STRING_WRAP(_data, _length);
         _keep[0] = _DECIMAL_POINT;
@@ -555,11 +516,10 @@ static void _atom_to_string_wrap_number(
     }
 }
 
-static atom * _atom_to_string_half(page * _thread, atom * _keywords,
-        atom * _scan, atom * _string, atom * _atom) {
+static void _atom_to_string_half(page * _thread, atom * _keywords, atom * _atom) {
     if (_atom_get_type(_atom) == _TYPE_BASE) {
         _CODE_TO_STRING_DEFAULT(_KEYWORD_BASE);
-        return _text_build_auto(_thread, _scan, _string);
+        return;
     }
 
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
@@ -580,71 +540,72 @@ static atom * _atom_to_string_half(page * _thread, atom * _keywords,
             _ATOM_TO_STRING_WRAP("int8", 4);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_int8(
-                _thread, _scan_extra(_scan), _atom_get_int8(_atom));
+                _thread, _atom_get_int8(_atom));
             break;
         case _TYPE_SHORT:
             _ATOM_TO_STRING_WRAP("int16", 5);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_int16(
-                _thread, _scan_extra(_scan), _atom_get_int16(_atom));
+                _thread, _atom_get_int16(_atom));
             break;
         case _TYPE_INTEGER:
             _ATOM_TO_STRING_WRAP("int32", 5);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_int32(
-                _thread, _scan_extra(_scan), _atom_get_int32(_atom));
+                _thread, _atom_get_int32(_atom));
             break;
         case _TYPE_LONG_64:
             _ATOM_TO_STRING_WRAP("int64", 5);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_int64(
-                _thread, _scan_extra(_scan), _atom_get_int64(_atom));
+                _thread, _atom_get_int64(_atom));
             break;
         case _TYPE_UNSIGNED_CHAR:
             _ATOM_TO_STRING_WRAP("uint8", 5);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_uint8(
-                _thread, _scan_extra(_scan), _atom_get_uint8(_atom));
+                _thread, _atom_get_uint8(_atom));
             break;
         case _TYPE_UNSIGNED_SHORT:
             _ATOM_TO_STRING_WRAP("uint16", 6);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_uint16(
-                _thread, _scan_extra(_scan), _atom_get_uint16(_atom));
+                _thread, _atom_get_uint16(_atom));
             break;
         case _TYPE_UNSIGNED_INTEGER:
             _ATOM_TO_STRING_WRAP("uint32", 6);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_uint32(
-                _thread, _scan_extra(_scan), _atom_get_uint32(_atom));
+                _thread, _atom_get_uint32(_atom));
             break;
         case _TYPE_UNSIGNED_LONG_64:
             _ATOM_TO_STRING_WRAP("uint64", 6);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_uint64(
-                _thread, _scan_extra(_scan), _atom_get_uint64(_atom));
+                _thread, _atom_get_uint64(_atom));
             break;
         case _TYPE_FLOAT:
             _ATOM_TO_STRING_WRAP("float32", 7);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_float32(
-                _thread, _scan_extra(_scan), _atom_get_uint32(_atom));
+                _thread, _atom_get_uint32(_atom));
             break;
         case _TYPE_DOUBLE_64:
             _ATOM_TO_STRING_WRAP("float64", 7);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _cache_push_number_float64(
-                _thread, _scan_extra(_scan), _atom_get_uint64(_atom));
+                _thread, _atom_get_uint64(_atom));
             break;
     }
 
-    _atom_to_string_wrap_number(_thread, _keywords, _scan, _string,
-        _atom_get_extra_address(_scan_extra(_scan)),
-        _atom_get_extra_used(_scan_extra(_scan)));
-    _cache_clear(_scan_extra(_scan));
+    _atom_to_string_wrap_number(_thread, _keywords,
+        _atom_get_extra_address(_thread->_scan_number),
+        _atom_get_extra_used(_thread->_scan_number));
+
+    _cache_clear(_thread->_scan_number);
 
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
-    return _text_build_auto(_thread, _scan, _string);
+    // return _text_build_auto(_thread, _scan, _string);
 }
 
 #endif

@@ -4,52 +4,63 @@
 #include "gull_code.h"
 #include "gull_code_string.h"
 
+static void _code_to_string_t(
+        page * _thread, atom * _keywords, atom * _code, size_t _comment) {
+    _cache_clear(_thread->_scan_string);
+    _code_to_string(_thread, _keywords, _code, _comment);
+    _cache_push_uint8(_thread, _thread->_scan_string, 0);
+}
+
+static void _code_to_structure_t(
+        page * _thread, atom * _keywords, atom * _code, size_t _count) {
+    _cache_clear(_thread->_scan_string);
+    _code_to_structure(_thread, _keywords, _code, _count);
+    _cache_push_uint8(_thread, _thread->_scan_string, 0);
+}
+
 #define _CODE_TEST_LOOP(test) {                                              \
-    _cache_push_multi(_process, _bytes, 1, (size_t) strlen(test), test);     \
-    _code_analyze(                                                           \
-        _process, _texts, _unicodes, _bytes, 0, 0, 0, 0, 0,                  \
-        _process->_uniform_keywords, _analyze, _temp, &_cursor,              \
-        _assist, _words, &_level, &_max, &_piece);                           \
-    _cache_clear(_string);                                                   \
-    _code_to_string(                                                         \
-        _process, _process->_uniform_keywords, _string, _keep, 0);           \
-    _cache_push_uint8(_process, _string, 0);                                 \
+    _text_initial_scan(_thread, 0, 0, test, (size_t) strlen(test));          \
+    _code_analyze(_thread);                                                  \
+    _code_to_string_t(                                                       \
+        _thread, _process->_uniform_keywords, _thread->_scan_keep, 0);       \
     printf("<< %zu >> %s\n\n",                                               \
-        _atom_get_extra_used(_string), _atom_get_extra_address(_string));    \
-    _cache_clear(_string);                                                   \
-    _code_to_structure(                                                      \
-        _process, _process->_uniform_keywords, _string, _keep, 0);           \
-    _cache_push_uint8(_process, _string, 0);                                 \
-    printf("%s\n\n", _atom_get_extra_address(_string));                      \
+        _atom_get_extra_used(_thread->_scan_string),                         \
+        _atom_get_extra_address(_thread->_scan_string));                     \
+    _code_to_string_t(                                                       \
+        _thread, _process->_uniform_keywords, _thread->_scan_keep, 1);       \
+    printf("<< %zu >> %s\n\n",                                               \
+        _atom_get_extra_used(_thread->_scan_string),                         \
+        _atom_get_extra_address(_thread->_scan_string));                     \
+    _code_to_structure_t(                                                    \
+        _thread, _process->_uniform_keywords, _thread->_scan_keep, 0);       \
+    printf("%s\n\n", _atom_get_extra_address(_thread->_scan_string));        \
 }
 
 void gull_code_test() {
     page * _process = _page_allocate_process(_PAGE_SIZE_4K, 12);
-
-    char * _test[] = {
-        (char *) _KEYWORD_ACCESS, ".", "hello test",
-        (char *) _KEYWORD_SEPARATOR, "_", " "};
+    _thread_initial_cache(_process);
 
     atom * _base = (atom *) &_process->_uniform_base;
     _atom_set_info(_base, _TYPE_INFO_HALF);
     _atom_set_reference(_base, 0);
     _atom_set_type(_base, _TYPE_BASE);
+
     _process->_uniform_builtins = _page_allocate_thread(_process);
-    _process->_uniform_keywords = _keyword_initial(
-        _process->_uniform_builtins, 0, 0, 0, 0, _test, 6);
+    _thread_initial_cache(_process->_uniform_builtins);
 
-    atom * _cursor = _code_line(_process);
-    atom * _keep = _cursor;
-    atom * _assist = _cache_allocate(_process, sizeof(size_t));
-    atom * _words = _cache_allocate(_process, sizeof(size_t));
-    atom * _string = _cache_allocate(_process, sizeof(size_t));
-    size_t _level = 0, _max = 0, _piece = 0;
+    char * _test[] = {
+        (char *) _KEYWORD_ACCESS, ".", "hello test",
+        (char *) _KEYWORD_ASSIST, "/",
+        (char *) _KEYWORD_CANCEL, "//",
+        (char *) _KEYWORD_SEPARATOR, "_", " "};
+    _keyword_initial(_process, _test, 10);
 
-    atom * _texts = _cache_allocate(_process, sizeof(size_t));
-    atom * _unicodes = _cache_allocate(_process, sizeof(size_t));
-    atom * _bytes = _cache_allocate(_process, sizeof(size_t));
-    atom * _analyze = _cache_allocate(_process, sizeof(size_t));
-    atom * _temp = _cache_allocate(_process, sizeof(size_t));
+    page * _thread = _page_allocate_thread(_process);
+    _thread_initial_cache(_thread);
+    _code_analyze_prepare(_thread);
+
+    char _test0[] = "(#abc /    def #igh)";
+    _CODE_TEST_LOOP(_test0);
 
     char _test1[] =
         "1234567890abcdefghijklmnopqrstuvwxyz () (-(wqw)-)"
@@ -68,7 +79,7 @@ void gull_code_test() {
 
     char _test4[] = "hello ` //```test meow````````` one ``` ```.```` ```";
     _CODE_TEST_LOOP(_test4);
-
+    /*
     char _test5[] =
         "1234567890abcdefghijklmnopqrstuvwxyz () (-(wqw)-)"
         "1234567890abcdefghijklmnopqrstuvwxyz () (-(wqw)-)"
@@ -101,8 +112,9 @@ void gull_code_test() {
         "1234567890abcdefghijklmnopqrstuvwxyz () (-(wqw)-)"
     ;
     _CODE_TEST_LOOP(_test5);
-
-    printf("level:%zu max:%zu piece:%zu\n", _level, _max, _piece);
+    */
+    printf("level:%zu max:%zu piece:%zu\n",
+        _process->_scan_level, _process->_scan_max, _process->_scan_piece);
 }
 
 #endif

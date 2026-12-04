@@ -44,6 +44,8 @@ static void _shuffle(atom ** _list, int _size) {
 }
 
 void gull_page_test() {
+    printf("%lu\n", sizeof(pthread_mutex_t));
+    printf("%lu\n", sizeof(pthread_cond_t));
     printf("%lu\n", _PAGE_EXTEND_HEAD_SIZE);
     printf("%lu -> ", offsetof(page, _signature_generator));
     printf("%lu\n", _PAGE_THREAD_HEAD_SIZE);

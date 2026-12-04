@@ -6,8 +6,9 @@
 #include "gull_cache.h"
 #include "gull_text_printable.h"
 
+/* 通过内存初始化文本原子 */
 static atom * _text_build(
-        page * _thread, size_t _size, size_t _protect, char * _string) {
+        page * _thread, char * _string, size_t _size, size_t _protect) {
     atom * _text;
     if (_size <= 15) {
         #if (defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64)
@@ -81,27 +82,69 @@ static inline unsigned char _text_read_HEX(unsigned _one) {
     }
 }
 
+static void _text_initial_scan( /* 输入的文件会被关闭，输入的缓存会被回收 */
+        page * _thread, FILE * _file, atom * _byte, char * _buffer, size_t _size) {
+    if (_thread->_scan_file) fclose(_thread->_scan_file);
+
+    if (_file) {
+        _thread->_scan_file = _file;
+        if (_thread->_scan_byte) {
+            _cache_clear(_thread->_scan_byte);
+        } else {
+            _thread->_scan_byte = _cache_allocate(_thread, sizeof(size_t));
+        }
+    } else if (_byte) {
+        _thread->_scan_file = 0;
+        if (_thread->_scan_byte) {
+            _cache_release_direct(_thread, _thread->_scan_byte);
+        }
+        _thread->_scan_byte = _byte;
+    } else {
+        _thread->_scan_file = 0;
+        if (_thread->_scan_byte) {
+            _cache_clear(_thread->_scan_byte);
+            _cache_push_multi(_thread, _thread->_scan_byte, 1, _buffer, _size);
+        } else {
+            _thread->_scan_byte = _cache_with(_thread, 1, _buffer, _size);
+        }
+    }
+}
+
+static void _text_clean_scan(page * _thread) {
+    if (_thread->_scan_file) {
+        fclose(_thread->_scan_file);
+        _thread->_scan_file = 0;
+    }
+    if (_thread->_scan_byte) {
+        _cache_release_direct(_thread, _thread->_scan_byte);
+        _thread->_scan_byte = 0;
+    }
+}
+
 /* 结果范围 -1 ~ 255 */
-static inline int _text_read_byte(atom * _bytes, FILE * _file) {
-    /* 结果范围 -1 ~ 255 */
-    if (_file) return fgetc(_file);
-    /* 结果范围 0 ~ 255 */
-    if (_atom_get_extra_used(_bytes)) return _cache_pop_uint8(_bytes);
-    /* 结果范围 -1 */
+static inline int _text_read_byte(page * _thread) {
+    if (_atom_get_extra_used(_thread->_scan_byte))
+        return _cache_pop_uint8(_thread->_scan_byte);
+
+    if (_thread->_scan_file)
+        return fgetc(_thread->_scan_file); /* -1 ~ 255 */
+
     return -1; // EOF
 }
 
 /* 结果范围 -1 ~ 0x10ffff */
-static unsigned _text_read_unicode(
-        page * _thread, atom * _unicodes, atom * _bytes, FILE * _file) {
+static unsigned _text_read_unicode(page * _thread) {
+    atom * _bytes = _thread->_scan_byte;
+    atom * _unicodes = _thread->_scan_unicode;
+
     if (_atom_get_extra_used(_unicodes)) {
         return _cache_pop_uint32(_unicodes);
     }
     /* 读取第 1 个数据 */
-    int _first = _text_read_byte(_bytes, _file);
+    int _first = _text_read_byte(_thread);
     if ((_first & 0b11100000) == 0b11000000) { /* UTF8-2 */
         /* 读取第 2 个数据 */
-        int _second = _text_read_byte(_bytes, _file);
+        int _second = _text_read_byte(_thread);
         if ((_second & 0b11000000) != 0b10000000) { /* 符合要求，转换数据 */
             if (_second >= 0) _cache_push_uint8(_thread, _bytes, _second);
             return _first;
@@ -110,13 +153,13 @@ static unsigned _text_read_unicode(
 
     } else if ((_first & 0b11110000) == 0b11100000) { /* UTF8-3 */
         /* 读取第 2 个数据 */
-        int _second = _text_read_byte(_bytes, _file);
+        int _second = _text_read_byte(_thread);
         if ((_second & 0b11000000) != 0b10000000) {
             if (_second >= 0) _cache_push_uint8(_thread, _bytes, _second);
             return _first;
         }
         /* 读取第 3 个数据 */
-        int _third = _text_read_byte(_bytes, _file);
+        int _third = _text_read_byte(_thread);
         if ((_third & 0b11000000) != 0b10000000) {
             if (_third >= 0) _cache_push_uint8(_thread, _bytes, _third);
             _cache_push_uint8(_thread, _bytes, _second);
@@ -127,20 +170,20 @@ static unsigned _text_read_unicode(
 
     } else if ((_first & 0b11111000) == 0b11110000) { /* UTF8-4 */
         /* 读取第 2 个数据 */
-        int _second = _text_read_byte(_bytes, _file);
+        int _second = _text_read_byte(_thread);
         if ((_second & 0b11000000) != 0b10000000) {
             if (_second >= 0) _cache_push_uint8(_thread, _bytes, _second);
             return _first;
         }
         /* 读取第 3 个数据 */
-        int _third = _text_read_byte(_bytes, _file);
+        int _third = _text_read_byte(_thread);
         if ((_third & 0b11000000) != 0b10000000) {
             if (_third >= 0) _cache_push_uint8(_thread, _bytes, _third);
             _cache_push_uint8(_thread, _bytes, _second);
             return _first;
         }
         /* 读取第 4 个数据 */
-        int _fourth = _text_read_byte(_bytes, _file);
+        int _fourth = _text_read_byte(_thread);
         if ((_fourth & 0b11000000) != 0b10000000) {
             if (_fourth >= 0) _cache_push_uint8(_thread, _bytes, _fourth);
             _cache_push_uint8(_thread, _bytes, _third);
@@ -164,11 +207,12 @@ static unsigned _text_read_unicode(
 
 
 /* 读取转译字符，结果范围为 -1 ~ 0x10ffff */
-static unsigned _text_read_escpae(page * _thread,
-        atom * _unicodes, atom * _bytes, FILE * _file) {
-    unsigned _a1 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+static unsigned _text_read_escpae(page * _thread) {
+    atom * _unicodes = _thread->_scan_unicode;
+
+    unsigned _a1 = _text_read_unicode(_thread);
     if (_a1 == '\\') {
-        unsigned _a2 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+        unsigned _a2 = _text_read_unicode(_thread);
         unsigned _a3, _a4, _a5, _a6, _a7, _a8, _a9, _ax, _ar;
         switch (_a2) {
             case '\\': return '\\';
@@ -183,14 +227,14 @@ static unsigned _text_read_escpae(page * _thread,
             /* 最大不超过 \377 也就是 255 */
             case '0': case '1': case '2': case '3':
                 _ar = _a2 - '0';
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '7') {
                     _ar = (_ar << 3) | (_a3 - '0');
                 } else {
                     _cache_push_uint32(_thread, _unicodes, _a3);
                     return _ar;
                 }
-                _a4 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a4 = _text_read_unicode(_thread);
                 if (_a4 >= '0' && _a4 <= '7') {
                     _ar = (_ar << 3) | (_a4 - '0');
                 } else {
@@ -202,7 +246,7 @@ static unsigned _text_read_escpae(page * _thread,
             /* 高位只有两位，不超过 \77 也就是 63 */
             case '4': case '5': case '6': case '7':
                 _ar = _a2 - '0';
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '7') {
                     _ar = (_ar << 3) | (_a3 - '0');
                 } else {
@@ -212,7 +256,7 @@ static unsigned _text_read_escpae(page * _thread,
                 return _ar;
 
             case 'x': /* 两位，结果不超过 \xff 也就是 255 */
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '9') {
                     _ar = _a3 - '0';
                 } else if (_a3 >= 'a' && _a3 <= 'f') {
@@ -224,7 +268,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a4 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a4 = _text_read_unicode(_thread);
                 if (_a4 >= '0' && _a4 <= '9') {
                     _ar = (_ar << 4) | (_a4 - '0');
                 } else if (_a4 >= 'a' && _a4 <= 'f') {
@@ -240,7 +284,7 @@ static unsigned _text_read_escpae(page * _thread,
                 return _ar;
 
             case 'X': /* 八位，结果比较大需要转为 utf8 返回 */
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '9') {
                     _ar = _a3 - '0';
                 } else if (_a3 >= 'a' && _a3 <= 'f') {
@@ -252,7 +296,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a4 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a4 = _text_read_unicode(_thread);
                 if (_a4 >= '0' && _a4 <= '9') {
                     _ar = (_ar << 4) | (_a4 - '0');
                 } else if (_a4 >= 'a' && _a4 <= 'f') {
@@ -265,7 +309,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a5 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a5 = _text_read_unicode(_thread);
                 if (_a5 >= '0' && _a5 <= '9') {
                     _ar = (_ar << 4) | (_a5 - '0');
                 } else if (_a5 >= 'a' && _a5 <= 'f') {
@@ -279,7 +323,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a6 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a6 = _text_read_unicode(_thread);
                 if (_a6 >= '0' && _a6 <= '9') {
                     _ar = (_ar << 4) | (_a6 - '0');
                 } else if (_a6 >= 'a' && _a6 <= 'f') {
@@ -294,7 +338,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a7 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a7 = _text_read_unicode(_thread);
                 if (_a7 >= '0' && _a7 <= '9') {
                     _ar = (_ar << 4) | (_a7 - '0');
                 } else if (_a7 >= 'a' && _a7 <= 'f') {
@@ -310,7 +354,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a8 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a8 = _text_read_unicode(_thread);
                 if (_a8 >= '0' && _a8 <= '9') {
                     _ar = (_ar << 4) | (_a8 - '0');
                 } else if (_a8 >= 'a' && _a8 <= 'f') {
@@ -327,7 +371,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a9 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a9 = _text_read_unicode(_thread);
                 if (_a9 >= '0' && _a9 <= '9') {
                     _ar = (_ar << 4) | (_a9 - '0');
                 } else if (_a9 >= 'a' && _a9 <= 'f') {
@@ -345,7 +389,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _ax = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _ax = _text_read_unicode(_thread);
                 if (_ax >= '0' && _ax <= '9') {
                     _ar = (_ar << 4) | (_ax - '0');
                 } else if (_ax >= 'a' && _ax <= 'f') {
@@ -368,7 +412,7 @@ static unsigned _text_read_escpae(page * _thread,
                 return _ar;
 
             case 'u': /* 四位，结果需要切分 */
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '9') {
                     _ar = _a3 - '0';
                 } else if (_a3 >= 'a' && _a3 <= 'f') {
@@ -380,7 +424,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a4 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a4 = _text_read_unicode(_thread);
                 if (_a4 >= '0' && _a4 <= '9') {
                     _ar = (_ar << 4) | (_a4 - '0');
                 } else if (_a4 >= 'a' && _a4 <= 'f') {
@@ -393,7 +437,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a5 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a5 = _text_read_unicode(_thread);
                 if (_a5 >= '0' && _a5 <= '9') {
                     _ar = (_ar << 4) | (_a5 - '0');
                 } else if (_a5 >= 'a' && _a5 <= 'f') {
@@ -407,7 +451,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a6 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a6 = _text_read_unicode(_thread);
                 if (_a6 >= '0' && _a6 <= '9') {
                     _ar = (_ar << 4) | (_a6 - '0');
                 } else if (_a6 >= 'a' && _a6 <= 'f') {
@@ -426,7 +470,7 @@ static unsigned _text_read_escpae(page * _thread,
                 return _ar;
 
             case 'U': /* 六位 */
-                _a3 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a3 = _text_read_unicode(_thread);
                 if (_a3 >= '0' && _a3 <= '9') {
                     _ar = _a3 - '0';
                 } else if (_a3 >= 'a' && _a3 <= 'f') {
@@ -438,7 +482,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a4 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a4 = _text_read_unicode(_thread);
                 if (_a4 >= '0' && _a4 <= '9') {
                     _ar = (_ar << 4) | (_a4 - '0');
                 } else if (_a4 >= 'a' && _a4 <= 'f') {
@@ -451,7 +495,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a5 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a5 = _text_read_unicode(_thread);
                 if (_a5 >= '0' && _a5 <= '9') {
                     _ar = (_ar << 4) | (_a5 - '0');
                 } else if (_a5 >= 'a' && _a5 <= 'f') {
@@ -465,7 +509,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a6 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a6 = _text_read_unicode(_thread);
                 if (_a6 >= '0' && _a6 <= '9') {
                     _ar = (_ar << 4) | (_a6 - '0');
                 } else if (_a6 >= 'a' && _a6 <= 'f') {
@@ -480,7 +524,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a7 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a7 = _text_read_unicode(_thread);
                 if (_a7 >= '0' && _a7 <= '9') {
                     _ar = (_ar << 4) | (_a7 - '0');
                 } else if (_a7 >= 'a' && _a7 <= 'f') {
@@ -496,7 +540,7 @@ static unsigned _text_read_escpae(page * _thread,
                     _cache_push_uint32(_thread, _unicodes, _a2);
                     return _a1;
                 }
-                _a8 = _text_read_unicode(_thread, _unicodes, _bytes, _file);
+                _a8 = _text_read_unicode(_thread);
                 if (_a8 >= '0' && _a8 <= '9') {
                     _ar = (_ar << 4) | (_a8 - '0');
                 } else if (_a8 >= 'a' && _a8 <= 'f') {
@@ -523,14 +567,14 @@ static unsigned _text_read_escpae(page * _thread,
     return _a1;
 }
 
-static int _text_read_char(
-        page * _thread, atom * _texts, atom * _unicodes,
-        atom * _bytes, FILE * _file, const unsigned * _charset,
-        unsigned _charset_size, unsigned * _range, size_t _range_size) {
+/* 此函数会影响到 _scan_text _scan_unicode _scan_byte _scan_file */
+static int _text_read_char(page * _thread) {
+    atom * _texts = _thread->_scan_text;
+    page * _main = _thread->_page_main;
     if (_atom_get_extra_used(_texts)) {
         return _cache_pop_uint8(_texts);
     }
-    unsigned _one = _text_read_escpae(_thread, _unicodes, _bytes, _file);
+    unsigned _one = _text_read_escpae(_thread);
     if (_one == 0xffffffff) return -1;
     if (_one == '\\') {
         _cache_push_uint8(_thread, _texts, '\\');
@@ -539,17 +583,17 @@ static int _text_read_char(
     if (_one >= 32 && _one <= 126) { /* ASCII 可显示字符 */
         return _one;
     }
-    for (int _i = 0; _i < _range_size;) {
-        unsigned _start = _range[_i++];
-        unsigned _end = _range[_i++];
+    for (int _i = 0; _i < _main->_uniform_range_size;) {
+        unsigned _start = _main->_uniform_range[_i++];
+        unsigned _end = _main->_uniform_range[_i++];
         if (_one >= _start && _one <= _end) {
             goto _match;
         }
     }
     /* 用户自定义可显示字符，转为 utf8 */
-    if (_charset ? _text_printable_contain(
-            _charset, _charset_size, _one) : _text_printable_contain(
-                _text_printable, _TEXT_PRINTABLE, _one)) {
+    if (_main->_uniform_charset ? _text_printable_contain(
+            _main->_uniform_charset, _main->_uniform_charset_size, _one) :
+            _text_printable_contain(_text_printable, _TEXT_PRINTABLE, _one)) {
         goto _match;
     } else {
         goto _failure;

@@ -1,72 +1,86 @@
 #ifndef _GULL_CODE_STRING_H
 #define _GULL_CODE_STRING_H 1
 
-static void _code_to_string(page * _thread, atom * _keywords,
-    atom * _string, atom * _code, size_t _comment);
+static void _code_to_string(
+    page * _thread, atom * _keywords, atom * _code, size_t _comment);
 
 static void inline _code_to_string_default(
-        page * _thread, atom * _keywords, atom * _string, size_t _type) {
+        page * _thread, atom * _keywords, size_t _type) {
     atom * _default = ((atom **) _atom_get_extra_address(
         _keywords))[_type - _KEYWORD_SEPARATOR];
-    _cache_push_multi(_thread, _string, 0,
-        _atom_get_extra_used(_default), _atom_get_extra_address(_default));
+    _cache_push_multi(_thread, _thread->_scan_string, 0,
+        _atom_get_extra_address(_default), _atom_get_extra_used(_default));
 }
 
 static inline void _code_to_string_words(
-        page * _thread, atom * _keywords, atom * _string, size_t _time) {
+        page * _thread, atom * _keywords, size_t _time) {
     atom * _word = ((atom **) _atom_get_extra_address(
         _keywords))[_KEYWORD_WORD - _KEYWORD_SEPARATOR];
     for (int _i = 0; _i < _time; _i ++)
-        _cache_push_multi(_thread, _string, 0,
-            _atom_get_extra_used(_word), _atom_get_extra_address(_word));
+        _cache_push_multi(_thread, _thread->_scan_string, 0,
+            _atom_get_extra_address(_word), _atom_get_extra_used(_word));
 }
 
 static inline void _code_to_string_separator(
-        page * _thread, atom * _keywords, atom * _string, atom * _current) {
-    if (!(_atom_get_type(_current) == _TYPE_COMMENT &&
-            _atom_get_code_next(_current) &&
-            _atom_get_code_current(_current) == 0)) {
-        _code_to_string_default(
-            _thread, _keywords, _string, _KEYWORD_SEPARATOR);
+        page * _thread, atom * _keywords, atom * _code, size_t _comment) {
+    atom * _current = _atom_get_code_current(_code);
+    atom * _next = _atom_get_code_next(_code);
+    if (_comment) {
+        if (!_atom_type_is(_current, _TYPE_COMMENT) ||
+                !_atom_get_code_next(_current) ||
+                _atom_get_code_current(_current)) {
+            _code_to_string_default(
+                _thread, _keywords, _KEYWORD_SEPARATOR);
+        }
+    // if (!(_atom_get_type(_current) == _TYPE_COMMENT &&
+    //         _atom_get_code_next(_current) &&
+    //         _atom_get_code_current(_current) == 0)) {
+
+    } else {
+        if (!_atom_type_is(_current, _TYPE_COMMENT) &&
+                !_atom_type_is(_next, _TYPE_COMMENT)) {
+            _code_to_string_default(
+                _thread, _keywords, _KEYWORD_SEPARATOR);
+        }
     }
 }
 
 #define _CODE_TO_STRING(code, comment)                                       \
-    _code_to_string(_thread, _keywords, _string, code, comment)
+    _code_to_string(_thread, _keywords, code, comment)
 
 #define _CODE_TO_STRING_DEFAULT(type)                                        \
-    _code_to_string_default(_thread, _keywords, _string, type)
+    _code_to_string_default(_thread, _keywords, type)
 
 #define _CODE_TO_STRING_WORDS(time)                                          \
-    _code_to_string_words(_thread, _keywords, _string, time)
+    _code_to_string_words(_thread, _keywords, time)
 
-#define _CODE_TO_STRING_SEPARATOR(code)                                      \
-    _code_to_string_separator(_thread, _keywords, _string, code)
+#define _CODE_TO_STRING_SEPARATOR(code, comment)                                      \
+    _code_to_string_separator(_thread, _keywords, code, comment)
 
 static inline void _code_to_string_escape(
-        page * _thread, atom * _keywords, atom * _string, atom *_text) {
+        page * _thread, atom * _keywords, atom *_text) {
     #if (defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64)
         if (_atom_get_info(_text) == _TYPE_INFO_BRIEF_64) {
             _cache_push_escaped_2_unicode(
-                _thread, _string, _atom_get_brief_address(_text));
+                _thread, _thread->_scan_string, _atom_get_brief_address(_text));
         } else
     #endif
     if (_atom_get_info(_text) == _TYPE_INFO_FULL) {
         #if !((defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64))
             if (_atom_get_type(_text) == _TYPE_BRIEF_32) {
                 _cache_push_escaped_2_unicode(
-                    _thread, _string, _atom_get_brief_address(_text));
+                    _thread, _thread->_scan_string, _atom_get_brief_address(_text));
             } else
         #endif
         if (_atom_get_type(_text) == _TYPE_TEXT) {
             _cache_push_escaped_2_unicode(
-                _thread, _string, _atom_get_extra_address(_text));
+                _thread, _thread->_scan_string, _atom_get_extra_address(_text));
         }
     }
 }
 
 static void _code_to_string_inner(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _comment) {
+        atom * _code, size_t _comment) {
     // printf("code type %zu\n", _atom_get_type(_code));
     // if (_atom_get_code_current(_code))
     //     printf("\tcode current type %zu\n",
@@ -82,9 +96,9 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
                 _CODE_TO_STRING(_atom_get_code_current(_code), _comment);
                 if (_atom_get_type(
                         _atom_get_code_next(_code)) == _TYPE_LINE) {
-                    _cache_push_uint8(_thread, _string, '\n');
+                    _cache_push_uint8(_thread, _thread->_scan_string, '\n');
                 } else {
-                    _CODE_TO_STRING_SEPARATOR(_atom_get_code_current(_code));
+                    _CODE_TO_STRING_SEPARATOR(_code, _comment);
                 }
                 _CODE_TO_STRING(_atom_get_code_next(_code), _comment);
             } else if (_atom_get_code_current(_code)) {
@@ -103,7 +117,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
             if (_atom_get_code_next(_code)) {
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
                 _CODE_TO_STRING(_atom_get_code_current(_code), _comment);
-                _CODE_TO_STRING_SEPARATOR(_atom_get_code_current(_code));
+                _CODE_TO_STRING_SEPARATOR(_code, _comment);
                 _CODE_TO_STRING(_atom_get_code_next(_code), _comment);
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
             } else if (_atom_get_code_current(_code)) {
@@ -119,7 +133,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
             if (_atom_get_code_next(_code)) {
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_SEQUENCE_L);
                 _CODE_TO_STRING(_atom_get_code_current(_code), _comment);
-                _CODE_TO_STRING_SEPARATOR(_atom_get_code_current(_code));
+                _CODE_TO_STRING_SEPARATOR(_code, _comment);
                 _CODE_TO_STRING(_atom_get_code_next(_code), _comment);
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_SEQUENCE_R);
             } else if (_atom_get_code_current(_code)) {
@@ -135,7 +149,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
             if (_atom_get_code_next(_code)) {
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_SYNCHRONIC_L);
                 _CODE_TO_STRING(_atom_get_code_current(_code), _comment);
-                _CODE_TO_STRING_SEPARATOR(_atom_get_code_current(_code));
+                _CODE_TO_STRING_SEPARATOR(_code, _comment);
                 _CODE_TO_STRING(_atom_get_code_next(_code), _comment);
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_SYNCHRONIC_R);
             } else if (_atom_get_code_current(_code)) {
@@ -151,7 +165,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
             if (_atom_get_code_next(_code)) {
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_STATIC_L);
                 _CODE_TO_STRING(_atom_get_code_current(_code), _comment);
-                _CODE_TO_STRING_SEPARATOR(_atom_get_code_current(_code));
+                _CODE_TO_STRING_SEPARATOR(_code, _comment);
                 _CODE_TO_STRING(_atom_get_code_next(_code), _comment);
                 _CODE_TO_STRING_DEFAULT(_KEYWORD_STATIC_R);
             } else if (_atom_get_code_current(_code)) {
@@ -175,7 +189,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
                         _CODE_TO_STRING_DEFAULT(_KEYWORD_ASSIST);
                         atom * _text = _atom_get_code_next(_code);
                         _code_to_string_escape(
-                            _thread, _keywords, _string, _text);
+                            _thread, _keywords, _text);
                     }
                 } else if (_atom_get_code_current(_code)) {
                     _CODE_TO_STRING_DEFAULT(_KEYWORD_COMMENT);
@@ -282,7 +296,7 @@ static void _code_to_string_inner(page * _thread, atom * _keywords,
 }
 
 static inline void _code_to_string_brief(
-        page * _thread, atom * _keywords, atom * _string, atom * _code) {
+        page * _thread, atom * _keywords, atom * _code) {
     char * _address = _atom_get_brief_address(_code);
     size_t _length = _text_brief_count(_address);
     size_t _protect = _atom_get_brief_protect(_code);
@@ -290,7 +304,7 @@ static inline void _code_to_string_brief(
         if (_length) {
             _CODE_TO_STRING_WORDS(_protect);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
-            _cache_push_multi(_thread, _string, 0, _length, _address);
+            _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _CODE_TO_STRING_WORDS(_protect);
         } else {
@@ -299,12 +313,12 @@ static inline void _code_to_string_brief(
             _CODE_TO_STRING_WORDS(_protect);
         }
     } else {
-        _cache_push_multi(_thread, _string, 0, _length, _address);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
     }
 }
 
 static inline void _code_to_string_text(
-        page * _thread, atom * _keywords, atom * _string, atom * _code) {
+        page * _thread, atom * _keywords, atom * _code) {
     char * _address = _atom_get_extra_address(_code);
     size_t _length = _atom_get_extra_used(_code);
     size_t _protect = _atom_get_text_protect(_code);
@@ -312,7 +326,7 @@ static inline void _code_to_string_text(
         if (_length) {
             _CODE_TO_STRING_WORDS(_protect);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
-            _cache_push_multi(_thread, _string, 0, _length, _address);
+            _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _CODE_TO_STRING_WORDS(_protect);
         } else {
@@ -321,7 +335,7 @@ static inline void _code_to_string_text(
             _CODE_TO_STRING_WORDS(_protect);
         }
     } else {
-        _cache_push_multi(_thread, _string, 0, _length, _address);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
     }
 }
 
@@ -349,10 +363,10 @@ static inline void _code_to_string_text(
     }
 */
 static void _code_to_string(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _comment) {
+        atom * _code, size_t _comment) {
     #if (defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64)
         if (_atom_get_info(_code) == _TYPE_INFO_BRIEF_64) {
-            _code_to_string_brief(_thread, _keywords, _string, _code);
+            _code_to_string_brief(_thread, _keywords, _code);
         } else
     #endif
     if (_atom_get_info(_code) == _TYPE_INFO_HALF) {
@@ -362,26 +376,26 @@ static void _code_to_string(page * _thread, atom * _keywords,
     } else if (_atom_get_info(_code) == _TYPE_INFO_FULL) {
         #if !((defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64))
             if (_atom_get_type(_code) == _TYPE_BRIEF_32) {
-                _code_to_string_brief(_thread, _keywords, _string, _code);
+                _code_to_string_brief(_thread, _keywords, _code);
             } else
         #endif
         if (_atom_get_type(_code) == _TYPE_TEXT) {
-            _code_to_string_text(_thread, _keywords, _string, _code);
+            _code_to_string_text(_thread, _keywords, _code);
         } else if (_code_check(_code)) {
             _code_to_string_inner(
-                _thread, _keywords, _string, _code, _comment);
+                _thread, _keywords, _code, _comment);
         }
     }
 }
 
 static void _code_to_structure(page * _thread, atom * _keywords,
-    atom * _string, atom * _code, size_t _count);
+    atom * _code, size_t _count);
 
 #define _CODE_TO_STRUCTURE(code)                                             \
-    _code_to_structure(_thread, _keywords, _string, code, _count + 1)
+    _code_to_structure(_thread, _keywords, code, _count + 1)
 
 static void inline _code_push_hex(
-        page * _thread, atom * _string, void * _address) {
+        page * _thread, void * _address) {
     if (_address) {
         char _cache[32] = {0};
         uint8_t _index = 0;
@@ -396,9 +410,9 @@ static void inline _code_push_hex(
             }
             _hex = _next;
         }
-        _cache_push_multi(_thread, _string, 1, _index, _cache);
+        _cache_push_multi(_thread, _thread->_scan_string, 1, _cache, _index);
     } else {
-        _cache_push_multi(_thread, _string, 0, 4, "null");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, "null", 4);
     }
 }
 
@@ -426,43 +440,43 @@ static char * _code_to_structure_type(size_t _type) {
 }
 
 static void _code_to_structure_inner(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _count) {
+        atom * _code, size_t _count) {
     for (int _i = 0; _i < _count; _i ++)
-        _cache_push_multi(_thread, _string, 0, 3, "   ");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, "   ", 3);
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
 
     char * _inner = _code_to_structure_type(_atom_get_type(_code));
 
-    _cache_push_multi(_thread, _string, 0, strlen(_inner), _inner);
-    _cache_push_multi(_thread, _string, 0, 6, " this:");
-    _code_push_hex(_thread, _string, _code);
-    _cache_push_multi(_thread, _string, 0, 7, " first:");
-    _code_push_hex(_thread, _string, _atom_get_code_first(_code));
-    _cache_push_multi(_thread, _string, 0, 10, " previous:");
-    _code_push_hex(_thread, _string, _atom_get_code_previous(_code));
+    _cache_push_multi(_thread, _thread->_scan_string, 0, _inner, strlen(_inner));
+    _cache_push_multi(_thread, _thread->_scan_string, 0, " this:", 6);
+    _code_push_hex(_thread, _code);
+    _cache_push_multi(_thread, _thread->_scan_string, 0, " first:", 7);
+    _code_push_hex(_thread, _atom_get_code_first(_code));
+    _cache_push_multi(_thread, _thread->_scan_string, 0, " previous:", 10);
+    _code_push_hex(_thread, _atom_get_code_previous(_code));
 
     if (_atom_get_code_current(_code)) {
-        _cache_push_uint8(_thread, _string, '\n');
+        _cache_push_uint8(_thread, _thread->_scan_string, '\n');
         _CODE_TO_STRUCTURE(_atom_get_code_current(_code));
     } else {
-        _cache_push_multi(_thread, _string, 0, 5, " NULL");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, " NULL", 5);
     }
     if (_atom_get_code_next(_code)) {
-        _cache_push_uint8(_thread, _string, '\n');
+        _cache_push_uint8(_thread, _thread->_scan_string, '\n');
         _CODE_TO_STRUCTURE(_atom_get_code_next(_code));
     } else {
-        _cache_push_multi(_thread, _string, 0, 5, " NULL");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, " NULL", 5);
     }
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
 }
 
 static void _code_to_structure_brief(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _count) {
+        atom * _code, size_t _count) {
 
     for (int _i = 0; _i < _count; _i ++)
-        _cache_push_multi(_thread, _string, 0, 3, "   ");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, "   ", 3);
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
-    _cache_push_multi(_thread, _string, 0, 6, "BRIEF ");
+    _cache_push_multi(_thread, _thread->_scan_string, 0, "BRIEF ", 6);
 
     char * _address = _atom_get_brief_address(_code);
     size_t _length = _text_brief_count(_address);
@@ -471,7 +485,7 @@ static void _code_to_structure_brief(page * _thread, atom * _keywords,
         if (_length) {
             _CODE_TO_STRING_WORDS(_protect);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
-            _cache_push_multi(_thread, _string, 0, _length, _address);
+            _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _CODE_TO_STRING_WORDS(_protect);
         } else {
@@ -480,17 +494,17 @@ static void _code_to_structure_brief(page * _thread, atom * _keywords,
             _CODE_TO_STRING_WORDS(_protect);
         }
     } else {
-        _cache_push_multi(_thread, _string, 0, _length, _address);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
     }
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
 }
 
 static void _code_to_structure_text(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _count) {
+        atom * _code, size_t _count) {
     for (int _i = 0; _i < _count; _i ++)
-        _cache_push_multi(_thread, _string, 0, 3, "   ");
+        _cache_push_multi(_thread, _thread->_scan_string, 0, "   ", 3);
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
-    _cache_push_multi(_thread, _string, 0, 5, "TEXT ");
+    _cache_push_multi(_thread, _thread->_scan_string, 0, "TEXT ", 5);
 
     char * _address = _atom_get_extra_address(_code);
     size_t _length = _atom_get_extra_used(_code);
@@ -499,7 +513,7 @@ static void _code_to_structure_text(page * _thread, atom * _keywords,
         if (_length) {
             _CODE_TO_STRING_WORDS(_protect);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
-            _cache_push_multi(_thread, _string, 0, _length, _address);
+            _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_SEPARATOR);
             _CODE_TO_STRING_WORDS(_protect);
         } else {
@@ -508,25 +522,25 @@ static void _code_to_structure_text(page * _thread, atom * _keywords,
             _CODE_TO_STRING_WORDS(_protect);
         }
     } else {
-        _cache_push_multi(_thread, _string, 0, _length, _address);
+        _cache_push_multi(_thread, _thread->_scan_string, 0, _address, _length);
     }
     _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
 }
 
 static void _code_to_structure(page * _thread, atom * _keywords,
-        atom * _string, atom * _code, size_t _count) {
+        atom * _code, size_t _count) {
     #if (defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64)
         if (_atom_get_info(_code) == _TYPE_INFO_BRIEF_64) {
             _code_to_structure_brief(
-                _thread, _keywords, _string, _code, _count);
+                _thread, _keywords, _code, _count);
         } else
     #endif
     if (_atom_get_info(_code) == _TYPE_INFO_HALF) {
         if (_atom_get_type(_code) == _TYPE_BASE) {
             for (int _i = 0; _i < _count; _i ++)
-                _cache_push_multi(_thread, _string, 0, 3, "   ");
+                _cache_push_multi(_thread, _thread->_scan_string, 0, "   ", 3);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_L);
-            _cache_push_multi(_thread, _string, 0, 5, "BASE ");
+            _cache_push_multi(_thread, _thread->_scan_string, 0, "BASE ", 5);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_BASE);
             _CODE_TO_STRING_DEFAULT(_KEYWORD_EXECUTE_R);
         }
@@ -534,15 +548,15 @@ static void _code_to_structure(page * _thread, atom * _keywords,
         #if !((defined(__LP64__) && __LP64__) || (defined(_LP64) && _LP64))
             if (_atom_get_type(_code) == _TYPE_BRIEF_32) {
                 _code_to_structure_brief(
-                    _thread, _keywords, _string, _code, _count);
+                    _thread, _keywords, _code, _count);
             } else
         #endif
         if (_atom_get_type(_code) == _TYPE_TEXT) {
             _code_to_structure_text(
-                _thread, _keywords, _string, _code, _count);
+                _thread, _keywords, _code, _count);
         } else if (_code_check(_code)) {
             _code_to_structure_inner(
-                _thread, _keywords, _string, _code, _count);
+                _thread, _keywords, _code, _count);
         }
     }
 }

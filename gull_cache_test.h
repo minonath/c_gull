@@ -6,7 +6,7 @@
 
 void gull_cache_test() {
     page * _process = _page_allocate_process(_PAGE_SIZE_4K, 12);
-    atom * _cache = _cache_with(_process, 1, 10, "hello meow");
+    atom * _cache = _cache_with(_process, 1, "hello meow", 10);
 
     _cache_push(_process, _cache, unsigned char, '~');
     _cache_push(_process, _cache, unsigned, 123456);
@@ -17,7 +17,7 @@ void gull_cache_test() {
     }
     printf("\n");
 
-    _cache_push_multi(_process, _cache, 0, 11, "ASDFGHJKL;'");
+    _cache_push_multi(_process, _cache, 0, "ASDFGHJKL;'", 11);
     for (int _i = 0; _i < 11; _i ++) {
         printf("%c", _cache_pop_uint8(_cache));
     }

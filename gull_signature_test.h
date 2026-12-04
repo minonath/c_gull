@@ -17,13 +17,13 @@ void gull_signature_test() {
     printf("count %zu\n", _signature._signature_count);
     printf("%s\n\n", _string);
 
-    _signature_string(_singature_initial(&_signature), _string);
+    _signature_string(_signature_initial(&_signature), _string);
     printf("second %ld\n", _signature._signature_second);
     printf("nanotime %ld\n", _signature._signature_nano);
     printf("count %zu\n", _signature._signature_count);
     printf("%s\n\n", _string);
 
-    _signature_string(_singature_generate(&_signature), _string);
+    _signature_string(_signature_generate(&_signature), _string);
     printf("second %ld\n", _signature._signature_second);
     printf("nanotime %ld\n", _signature._signature_nano);
     printf("count %zu\n", _signature._signature_count);
@@ -31,7 +31,7 @@ void gull_signature_test() {
 
     _signature._signature_count = -1;
 
-    _signature_string(_singature_generate(&_signature), _string);
+    _signature_string(_signature_generate(&_signature), _string);
     printf("second %ld\n", _signature._signature_second);
     printf("nanotime %ld\n", _signature._signature_nano);
     printf("count %zu\n", _signature._signature_count);

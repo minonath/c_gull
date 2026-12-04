@@ -12,12 +12,14 @@ void _extra_string_print(atom * _extra) {
 
 void gull_keyword_test() {
     page * _process = _page_allocate_process(_PAGE_SIZE_4K, 12);
+    _thread_initial_cache(_process);
+
+    /* 初始化 builtin 的代码 */
+    _process->_uniform_builtins = _page_allocate_thread(_process);
+    _thread_initial_cache(_process->_uniform_builtins);
 
     char * _test[] = {(char *) _KEYWORD_ACCESS, "hello test", "."};
-
-    _process->_uniform_builtins = _page_allocate_thread(_process);
-    _process->_uniform_keywords = _keyword_initial(
-        _process->_uniform_builtins, 0, 0, 0, 0, _test, 3);
+    _keyword_initial(_process, _test, 3);
 
     atom * _keyword = _process->_uniform_keywords;
     for (;;) {
@@ -33,19 +35,14 @@ void gull_keyword_test() {
             _atom_get_extra_address(_address[_i]));
     }
 
-    atom * _texts = _cache_allocate(_process, sizeof(size_t));
-    atom * _unicodes = _cache_allocate(_process, sizeof(size_t));
-    atom * _bytes = _cache_allocate(_process, sizeof(size_t));
-    atom * _analyze = _cache_allocate(_process, sizeof(size_t));
-    atom * _temp = _cache_allocate(_process, sizeof(size_t));
+    page * _thread = _page_allocate_thread(_process);
+    _thread_initial_cache(_thread);
 
     char _meow[] = "(wow hello test world).(@(&:meow))";
-    _cache_push_multi(_process, _bytes, 1, strlen(_meow), _meow);
+    _text_initial_scan(_thread, 0, 0, _meow, strlen(_meow));
 
-    size_t _type = _keyword_analyze(
-        _process, _texts, _unicodes, _bytes, 0, 0, 0,
-        0, 0, _process->_uniform_keywords, _analyze, _temp);
-    atom * _cache = _type == _KEYWORD_TEXT ? _temp : _analyze;
+    size_t _type = _keyword_analyze(_thread);
+    atom * _cache = _type == _KEYWORD_TEXT ? _thread->_scan_temp : _thread->_scan_analyze;
 
     for (;;) {
         printf("%zu ", _type);
@@ -54,10 +51,8 @@ void gull_keyword_test() {
             break;
         }
         _cache_clear(_cache);
-        _type = _keyword_analyze(
-            _process, _texts, _unicodes, _bytes,  0, 0, 0,
-            0, 0, _process->_uniform_keywords, _analyze, _temp);
-        _cache = _type == _KEYWORD_TEXT ? _temp : _analyze;
+        _type = _keyword_analyze(_thread);
+        _cache = _type == _KEYWORD_TEXT ? _thread->_scan_temp : _thread->_scan_analyze;
     }
 }
 

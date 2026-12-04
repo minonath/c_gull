@@ -12,8 +12,8 @@ Gull 使用六个或者三个指针长度的结构储存数据
 TYPE    | FIRST ADDRESS | SECOND | THIRD  | FOURTH         | FIFTH | SIXTH
 recycle  0     reference previous next
 code     1     reference type     first    previous         current next
-tree     1     reference type     base     scan/loop/cache  root    pair
-base     3     reference value    next
+tree     1     reference type     base_on  scan/loop/cache  root    pair
+base_on  3     reference value    next
 node     3     parent    child    key      color/value      left    right
 pair     1     reference type     previous next             key     value
 text     1     reference type     length   protect          address size
@@ -195,6 +195,8 @@ static inline void * _atom_set_v5(atom * _atom, void * _value) {
 #define _atom_set_text_protect _atom_set_s4
 #define _atom_get_keyword_next _atom_get_a4
 #define _atom_set_keyword_next _atom_set_a4
+#define _atom_get_keyword_dot _atom_get_a1_2
+#define _atom_set_keyword_dot _atom_set_a1_2
 
 #define _atom_get_state_code _atom_get_a1_2
 #define _atom_set_state_code _atom_set_a1_2

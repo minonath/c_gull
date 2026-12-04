@@ -25,7 +25,7 @@ Gull 的内存使用页面进行管理
 typedef struct _gull_page page;
 
 typedef size_t (* _container_traversal) (page *, atom *, atom *, atom *);
-typedef void (* _container_count) (page *, atom *, atom *);
+typedef void (* _container_record) (page *, atom *, atom *);
 typedef void (* _container_release) (page *, atom *, size_t);
 
 struct _gull_page {
@@ -76,26 +76,48 @@ struct _gull_page {
     size_t _thread_interrupt_check; /* 快速检测最大值 */
     size_t _thread_interrupt_count; /* 快速检测次数达到最大时，进行打断检测 */
 
+    FILE * _scan_file; /* 文本处理文件区 */
+    atom * _scan_byte; /* 文本处理字节区 */
+    atom * _scan_unicode; /* 文本处理统一码区 */
+    atom * _scan_text; /* 文本处理缓存区 */
+
+    atom * _scan_analyze; /* 文本分析缓存 */
+    atom * _scan_temp; /* 文本分析临时缓存 */
+
+    atom * _scan_number; /* 数值转文本需要二次缓存 */
+    atom * _scan_string; /* 文本处理结果位置 */
+
+    atom * _scan_assist; /* 如果有辅助标记存放在这里 */
+    atom * _scan_words; /* 如果有隔行文本存放在这里 */
+
+    atom * _scan_keep; /* 文本转代码结果 */
+    atom * _scan_cursor; /* 文本转代码指针 */
+    size_t _scan_level; /* 代码中出现文本标记 */
+    size_t _scan_max; /* 文本标记统计最大值 */
+    size_t _scan_piece; /* 标记内文本切片数量 */
+
     /* 下面属于进程全局的数据 */
 
     signature _signature_generator; /* 进程签名生成器 */
 
     _container_traversal _container_traversals[_TYPE_CONTAINER_SIZE];
-    _container_count _container_records[_TYPE_CONTAINER_SIZE];
+    _container_record _container_records[_TYPE_CONTAINER_SIZE];
     _container_release _container_releases[_TYPE_CONTAINER_SIZE];
 
     page * _threads_shared;
-    atom * _threads_map;
+    // atom * _threads_map; /* 移动到主线程的成员里 */
     // atom * _threads_by_signature; /* 线程签名储存 */
     // atom * _threads_by_name; /* 线程名称储存 */
 
     size_t _uniform_base[2]; /* 由两个指针组成的，充当原子的地址 */
+
     page * _uniform_builtins; /* 内嵌容器，静态，所以可以全局访问*/
+
     unsigned * _uniform_charset;
-    size_t _uniform_charset_size;
     unsigned * _uniform_range;
+    size_t _uniform_charset_size;
     size_t _uniform_range_size;
-    atom * _uniform_dot; /* 用于寄存点关键字 */
+    // atom * _uniform_dot; /* 移动到 keywords 的 reference 里 */
     atom * _uniform_keywords;
 };
 

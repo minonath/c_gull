@@ -41,49 +41,49 @@ static inline atom * _code_inherit(
     return _atom;
 }
 
-static void _code_next(page * _thread, atom ** _cursor) {
+static void _code_next(page * _thread) {
     /* 如果后续链表没有使用，就阻止游标移动，继续使用当前链表 */
-    if (_atom_get_code_next(*_cursor) == 0) return;
+    if (_atom_get_code_next(_thread->_scan_cursor) == 0) return;
     atom * _link = _code_inherit(
-        _thread, _atom_allow_code_access(*_cursor) ?
-        _TYPE_ACCESS : _TYPE_TAIL, *_cursor);
-    _atom_set_code_current(_link, _atom_get_code_next(*_cursor));
+        _thread, _atom_allow_code_access(_thread->_scan_cursor) ?
+        _TYPE_ACCESS : _TYPE_TAIL, _thread->_scan_cursor);
+    _atom_set_code_current(_link, _atom_get_code_next(_thread->_scan_cursor));
     _atom_set_code_next(_link, 0);
-    if (_atom_get_code_next(*_cursor) &&
-            _code_check(_atom_get_code_next(*_cursor))) {
-        _atom_set_code_previous(_atom_get_code_next(*_cursor), _link);
+    if (_atom_get_code_next(_thread->_scan_cursor) &&
+            _code_check(_atom_get_code_next(_thread->_scan_cursor))) {
+        _atom_set_code_previous(_atom_get_code_next(_thread->_scan_cursor), _link);
     }
-    _atom_set_code_next(*_cursor, _link);
-    *_cursor = _link;
+    _atom_set_code_next(_thread->_scan_cursor, _link);
+    _thread->_scan_cursor = _link;
 }
 
 /* 下移分支链表 */
-static void _code_down(page * _thread, atom ** _cursor, size_t _type) {
+static void _code_down(page * _thread, size_t _type) {
     /* 这里保证 code_next 一定是空的 */
-    _code_next(_thread, _cursor);
+    _code_next(_thread);
     atom * _link = _code_allocate(_thread, _type);
     _atom_set_code_first(_link, _link);
-    _atom_set_code_previous(_link, *_cursor);
+    _atom_set_code_previous(_link, _thread->_scan_cursor);
     _atom_set_code_current(_link, 0);
     _atom_set_code_next(_link, 0);
 
-    if (_atom_get_code_current(*_cursor)) {
-        _atom_set_code_next(*_cursor, _link);
+    if (_atom_get_code_current(_thread->_scan_cursor)) {
+        _atom_set_code_next(_thread->_scan_cursor, _link);
     } else {
-        _atom_set_code_current(*_cursor, _link);
+        _atom_set_code_current(_thread->_scan_cursor, _link);
     }
-    *_cursor = _link;
+    _thread->_scan_cursor = _link;
 }
 
 static void _code_down_twice(
-        page * _thread, atom ** _cursor, size_t _type, size_t _twice) {
+        page * _thread, size_t _type, size_t _twice) {
     if (_twice) { /* 二次分支链表 */
-        _code_next(_thread, _cursor);
+        _code_next(_thread);
         /* 后续会转为 _TYPE_SEQUENCE */
         atom * _quick = _code_allocate(_thread, _TYPE_QUICK);
         atom * _link = _code_allocate(_thread, _type);
         _atom_set_code_first(_quick, _quick);
-        _atom_set_code_previous(_quick, *_cursor);
+        _atom_set_code_previous(_quick, _thread->_scan_cursor);
         _atom_set_code_current(_quick, _link);
         _atom_set_code_next(_quick, 0);
         _atom_set_code_first(_link, _link);
@@ -91,14 +91,14 @@ static void _code_down_twice(
         _atom_set_code_current(_link, 0);
         _atom_set_code_next(_link, 0);
 
-        if (_atom_get_code_current(*_cursor)) {
-            _atom_set_code_next(*_cursor, _quick);
+        if (_atom_get_code_current(_thread->_scan_cursor)) {
+            _atom_set_code_next(_thread->_scan_cursor, _quick);
         } else {
-            _atom_set_code_current(*_cursor, _quick);
+            _atom_set_code_current(_thread->_scan_cursor, _quick);
         }
-        *_cursor = _link;
+        _thread->_scan_cursor = _link;
     } else {
-        _code_down(_thread, _cursor, _type);
+        _code_down(_thread, _type);
     }
 }
 
@@ -128,34 +128,34 @@ static inline void _code_release_direct(page * _thread, atom * _code) {
     /* 这里仅做简易回收，删除时不考虑引用数量，正式回收需要按引用数量进行 */
 }
 
-static inline void _code_clear_line(page * _thread, atom ** _cursor) {
-    while (_atom_get_type(*_cursor) != _TYPE_LINE) {
-        *_cursor = _atom_get_code_first(*_cursor);
-        if (_atom_allow_code_up(*_cursor)) {
-            *_cursor = _atom_get_code_previous(*_cursor);
+static inline void _code_clear_line(page * _thread) {
+    while (_atom_get_type(_thread->_scan_cursor) != _TYPE_LINE) {
+        _thread->_scan_cursor = _atom_get_code_first(_thread->_scan_cursor);
+        if (_atom_allow_code_up(_thread->_scan_cursor)) {
+            _thread->_scan_cursor = _atom_get_code_previous(_thread->_scan_cursor);
         }
     }
-    if (_atom_get_code_current(*_cursor)) {
-        _code_release_direct(_thread, _atom_get_code_current(*_cursor));
-        _atom_set_code_current(*_cursor, 0);
+    if (_atom_get_code_current(_thread->_scan_cursor)) {
+        _code_release_direct(_thread, _atom_get_code_current(_thread->_scan_cursor));
+        _atom_set_code_current(_thread->_scan_cursor, 0);
     }
-    if (_atom_get_code_next(*_cursor)) {
-        _code_release_direct(_thread, _atom_get_code_next(*_cursor));
-        _atom_set_code_next(*_cursor, 0);
+    if (_atom_get_code_next(_thread->_scan_cursor)) {
+        _code_release_direct(_thread, _atom_get_code_next(_thread->_scan_cursor));
+        _atom_set_code_next(_thread->_scan_cursor, 0);
     }
 }
 
 /* 自动越过多余结构 */
-static void _code_auto(atom ** _cursor) {
+static void _code_auto(page * _thread) {
     for (atom * _temp; ; ) {
-        _temp = _atom_get_code_first(*_cursor);
+        _temp = _atom_get_code_first(_thread->_scan_cursor);
         if (_atom_allow_code_quick(_temp)) { /* 单独分支的链表 */
             _temp = _atom_get_code_previous(_temp);
             if (_atom_get_type(_temp) == _TYPE_QUICK) {
                 _atom_set_type(_temp, _TYPE_SEQUENCE);
                 _temp = _atom_get_code_previous(_temp);
             }
-            *_cursor = _temp;
+            _thread->_scan_cursor = _temp;
         } else {
             break;
         }
@@ -163,37 +163,45 @@ static void _code_auto(atom ** _cursor) {
 }
 
 /* 上移返回主链表 */
-static size_t _code_up(atom ** _cursor) {
-    atom * _temp = _atom_get_code_first(*_cursor);
+static size_t _code_up(page * _thread) {
+    atom * _temp = _atom_get_code_first(_thread->_scan_cursor);
     if (_atom_get_code_previous(_temp) && _atom_allow_code_up(_temp)) {
-        *_cursor = _atom_get_code_previous(_temp);
-        _code_auto(_cursor);
+        _thread->_scan_cursor = _atom_get_code_previous(_temp);
+        _code_auto(_thread);
         return 0;
     }
     return 1; /* 已经抵达顶层，无法上移 */
 }
 
 #define _code_read_first() {                                                 \
-    _type = _keyword_analyze(                                                \
-        _thread, _texts, _unicodes, _bytes, _file, _charset, _charset_size,  \
-        _range, _range_size, _keywords, _analyze, _temp);                    \
+    _type = _keyword_analyze(_thread);                                       \
     _cache = _type == _KEYWORD_TEXT ? _temp : _analyze;                      \
 }
 
 #define _code_read_one _cache_clear(_cache); _code_read_first
 
 #define _code_concat(cache) _cache_push_multi(_thread, cache, 0,             \
-    _atom_get_extra_used(_cache), _atom_get_extra_address(_cache))
+    _atom_get_extra_address(_cache), _atom_get_extra_used(_cache))
 
-static void _code_analyze(
-        page * _thread, atom * _texts, atom * _unicodes,
-        atom * _bytes, FILE * _file, const unsigned * _charset,
-        unsigned _charset_size, unsigned * _range, size_t _range_size,
-        atom * _keywords, atom * _analyze, atom * _temp,
-        atom ** _cursor, atom * _assist, atom * _words,
-        size_t * _level, size_t * _max, size_t * _piece) {
+static inline void _code_analyze_prepare(page * _thread) {
+    _thread->_scan_keep = _code_line(_thread);
+    _thread->_scan_cursor = _thread->_scan_keep;
+}
+
+/* 此函数会影响到 _scan_text _scan_unicode _scan_byte _scan_file */
+/* 以及 _scan_analyze _scan_temp */
+/* _scan_assist _scan_words _scan_level _scan_max _scan_piece */
+/* 扫描结果会放入 _scan_keep 和 _scan_cursor 内 */
+static void _code_analyze(page * _thread) {
+
     size_t _type;
     atom * _cache;
+
+    atom * _analyze = _thread->_scan_analyze;
+    atom * _temp = _thread->_scan_temp;
+    atom * _assist = _thread->_scan_assist;
+    atom * _words = _thread->_scan_words;
+
     for (; ; ) {
         _code_read_first();
         _start:
@@ -206,7 +214,7 @@ static void _code_analyze(
                 } else if (_type == _KEYWORD_ASSIST) {
                     /* 辅助中出现辅助标记表示取消 */
                     _cache_clear(_assist);
-                    _code_clear_line(_thread, _cursor);
+                    _code_clear_line(_thread);
                     _code_read_one();
                     break;
                 } else if (_type == _KEYWORD_SEPARATOR) {
@@ -215,50 +223,52 @@ static void _code_analyze(
                     _code_read_one();
                 } else {
                     /* 结束并转到普通模式，并将转译字符转为真实字符 */
-                    _code_down(_thread, _cursor, _TYPE_COMMENT);
-                    _atom_set_code_next(*_cursor, _text_build(
-                        _thread, _atom_get_extra_used(_assist) - 1, 1,
-                        _atom_get_extra_address(_assist) + 1));
-                    *_cursor = _atom_get_code_previous(*_cursor);
+                    _code_down(_thread, _TYPE_COMMENT);
+                    _atom_set_code_next(_thread->_scan_cursor, _text_build(
+                        _thread, _atom_get_extra_address(_assist) + 1,
+                        _atom_get_extra_used(_assist) - 1, 1));
+                    _thread->_scan_cursor = _atom_get_code_previous(_thread->_scan_cursor);
                     _cache_clear(_assist);
                     break;
                 }
             }
-        } else if (*_level) {
-            size_t _count = (*_piece == 1 || *_piece == 2) ? -1 : 0;
+        } else if (_thread->_scan_level) {
+            size_t _count = (_thread->_scan_piece == 1 || _thread->_scan_piece == 2) ? -1 : 0;
             for (size_t _keep = _atom_get_extra_used(_words);;) {
                 if (_type == _KEYWORD_EOF) {
                     return;
                 } else if (_type == _KEYWORD_SEPARATOR) {
-                    *_piece += 2;
+                    _thread->_scan_piece += 2;
                     // printf("read type %zu %zu\n", _type, *_piece);
-                    if (_count != -1 && _count > *_max) *_max = _count;
+                    if (_count != -1 && _count > _thread->_scan_max) _thread->_scan_max = _count;
                     _count = 0;
                     _keep = _atom_get_extra_used(_words);
                     _code_concat(_words);
                 } else if (_type == _KEYWORD_WORD && _count != -1) {
-                    *_piece += 2;
+                    _thread->_scan_piece += 2;
                     // printf("read type %zu %zu\n", _type, *_piece);
                     _count += 1;
                     _code_concat(_words);
-                    if (_count == *_level) {
-                        _code_next(_thread, _cursor);
+                    if (_count == _thread->_scan_level) {
+                        _code_next(_thread);
                         // printf("piece:%zu level:%zu max:%zu keep:%zu\n",
                         //     *_piece, *_level, *_max, _keep);
-                        if (_atom_get_code_current(*_cursor)) {
-                            _atom_set_code_next(*_cursor, _text_build(
-                                _thread, _keep, *_piece / 2 > *_level + 1 ?
-                                *_max + 1 : *_piece & 1 ? 0 : 1,
-                                _atom_get_extra_address(_words)));
+                        if (_atom_get_code_current(_thread->_scan_cursor)) {
+                            _atom_set_code_next(_thread->_scan_cursor, _text_build(
+                                _thread, _atom_get_extra_address(_words),
+                                _keep, _thread->_scan_piece / 2 > _thread->_scan_level + 1 ?
+                                _thread->_scan_max + 1 : _thread->_scan_piece & 1 ? 0 : 1));
                         } else {
-                            _atom_set_code_current(*_cursor, _text_build(
-                                _thread, _keep, *_piece / 2 > *_level + 1 ?
-                                *_max + 1 : *_piece & 1 ? 0 : 1,
-                                _atom_get_extra_address(_words)));
+                            _atom_set_code_current(_thread->_scan_cursor, _text_build(
+                                _thread, _atom_get_extra_address(_words),
+                                _keep, _thread->_scan_piece / 2 > _thread->_scan_level + 1 ?
+                                _thread->_scan_max + 1 : _thread->_scan_piece & 1 ? 0 : 1));
                         }
-                        *_level = 0;
+                        _thread->_scan_level = 0;
+                        _thread->_scan_max = 0;
+                        _thread->_scan_piece = 0;
                         _cache_clear(_words);
-                        _code_auto(_cursor);
+                        _code_auto(_thread);
                         _code_read_one();
                         break;
                     }
@@ -266,12 +276,12 @@ static void _code_analyze(
                     if (_type == _KEYWORD_TEXT) {
                         // printf("read text %zu %s\n",
                         //     _cache->text_length, _cache->extra_address);
-                        *_piece |= 1;
+                        _thread->_scan_piece |= 1;
                     } else {
-                        *_piece += 2;
+                        _thread->_scan_piece += 2;
                     }
                     // printf("read type %zu %zu\n", _type, *_piece);
-                    if (_count != -1 && _count > *_max) *_max = _count;
+                    if (_count != -1 && _count > _thread->_scan_max) _thread->_scan_max = _count;
                     _count = -1;
                     _code_concat(_words);
                 }
@@ -282,114 +292,114 @@ static void _code_analyze(
         for (; ; ) {
             switch (_type) {
                 case _KEYWORD_TEXT:
-                    _code_next(_thread, _cursor);
-                    if (_atom_get_code_current(*_cursor)) {
-                        _atom_set_code_next(*_cursor, _text_build(
-                            _thread, _atom_get_extra_used(_cache), 0,
-                            _atom_get_extra_address(_cache)));
+                    _code_next(_thread);
+                    if (_atom_get_code_current(_thread->_scan_cursor)) {
+                        _atom_set_code_next(_thread->_scan_cursor, _text_build(
+                            _thread, _atom_get_extra_address(_cache),
+                            _atom_get_extra_used(_cache), 0));
                     } else {
-                        _atom_set_code_current(*_cursor, _text_build(
-                            _thread, _atom_get_extra_used(_cache), 0,
-                            _atom_get_extra_address(_cache)));
+                        _atom_set_code_current(_thread->_scan_cursor, _text_build(
+                            _thread, _atom_get_extra_address(_cache),
+                            _atom_get_extra_used(_cache), 0));
                     }
-                    _code_auto(_cursor);
+                    _code_auto(_thread);
                     break;
                 case _KEYWORD_EXECUTE_L:
-                    _code_down(_thread, _cursor, _TYPE_EXECUTE);
+                    _code_down(_thread, _TYPE_EXECUTE);
                     break;
                 case _KEYWORD_SEQUENCE_L:
-                    _code_down(_thread, _cursor, _TYPE_SEQUENCE);
+                    _code_down(_thread, _TYPE_SEQUENCE);
                     break;
                 case _KEYWORD_SYNCHRONIC_L:
-                    _code_down(_thread, _cursor, _TYPE_SYNCHRONIC);
+                    _code_down(_thread, _TYPE_SYNCHRONIC);
                     break;
                 case _KEYWORD_STATIC_L:
-                    _code_down(_thread, _cursor, _TYPE_STATIC);
+                    _code_down(_thread, _TYPE_STATIC);
                     break;
                 case _KEYWORD_EXECUTE_R:
                 case _KEYWORD_SEQUENCE_R:
                 case _KEYWORD_SYNCHRONIC_R:
                 case _KEYWORD_STATIC_R:
-                    if (_atom_allow_code_access(*_cursor) || /* 提前结束错误 */
-                            _code_up(_cursor)) { /* 右关键词比左边多 */
+                    if (_atom_allow_code_access(_thread->_scan_cursor) || /* 提前结束错误 */
+                            _code_up(_thread)) { /* 右关键词比左边多 */
                         return;
                     }
                     break;
                 case _KEYWORD_EXTEND:
-                    _code_down_twice(_thread, _cursor, _TYPE_EXTEND,
-                        _atom_allow_code_access(*_cursor));
+                    _code_down_twice(_thread, _TYPE_EXTEND,
+                        _atom_allow_code_access(_thread->_scan_cursor));
                         break;
                 case _KEYWORD_MARK:
-                    _code_down_twice(_thread, _cursor, _TYPE_MARK,
-                        _atom_allow_code_access(*_cursor));
+                    _code_down_twice(_thread, _TYPE_MARK,
+                        _atom_allow_code_access(_thread->_scan_cursor));
                         break;
                 case _KEYWORD_JUMP:
-                    _code_down_twice(_thread, _cursor, _TYPE_JUMP,
-                        _atom_allow_code_access(*_cursor));
+                    _code_down_twice(_thread, _TYPE_JUMP,
+                        _atom_allow_code_access(_thread->_scan_cursor));
                         break;
                 case _KEYWORD_EXPLAIN:
-                    if (_atom_get_type(*_cursor) == _TYPE_EXTEND) {
-                        _atom_set_type(*_cursor, _TYPE_EXTEND_EXPLAIN);
+                    if (_atom_get_type(_thread->_scan_cursor) == _TYPE_EXTEND) {
+                        _atom_set_type(_thread->_scan_cursor, _TYPE_EXTEND_EXPLAIN);
                     } else {
-                        _code_down_twice(_thread, _cursor, _TYPE_EXPLAIN,
-                            _atom_allow_code_access(*_cursor));
+                        _code_down_twice(_thread, _TYPE_EXPLAIN,
+                            _atom_allow_code_access(_thread->_scan_cursor));
                     }
                     break;
                 case _KEYWORD_INTERPRET:
-                    if (_atom_get_type(*_cursor) == _TYPE_EXTEND) {
-                        _atom_set_type(*_cursor, _TYPE_EXTEND_INTERPRET);
+                    if (_atom_get_type(_thread->_scan_cursor) == _TYPE_EXTEND) {
+                        _atom_set_type(_thread->_scan_cursor, _TYPE_EXTEND_INTERPRET);
                     } else {
-                        _code_down_twice(_thread, _cursor, _TYPE_INTERPRET,
-                            _atom_allow_code_access(*_cursor));
+                        _code_down_twice(_thread, _TYPE_INTERPRET,
+                            _atom_allow_code_access(_thread->_scan_cursor));
                     }
                     break;
                 case _KEYWORD_COMMENT:
                     /* 注释遇到非首位的情况 */
-                    if (_atom_allow_code_access(*_cursor)) {
+                    if (_atom_allow_code_access(_thread->_scan_cursor)) {
                         /* 连续注释视为同一个 */
-                        if (_atom_get_type(*_cursor) != _TYPE_COMMENT) {
+                        if (_atom_get_type(_thread->_scan_cursor) != _TYPE_COMMENT) {
                             return;
                         }
                     } else {
-                        _code_down(_thread, _cursor, _TYPE_COMMENT);
+                        _code_down(_thread, _TYPE_COMMENT);
                     }
                     break;
                 case _KEYWORD_RETURN:
-                    if (_atom_allow_code_access(*_cursor)) {
+                    if (_atom_allow_code_access(_thread->_scan_cursor)) {
                         /* 连续返回视为返回空值 */
-                        if (_atom_get_type(*_cursor) != _TYPE_RETURN) {
-                            _code_auto(_cursor);
+                        if (_atom_get_type(_thread->_scan_cursor) != _TYPE_RETURN) {
+                            _code_auto(_thread);
                         } else {
                             return; /* 返回遇到非首位的情况，打断 */
                         }
                     } else {
-                        _code_down(_thread, _cursor, _TYPE_RETURN);
+                        _code_down(_thread, _TYPE_RETURN);
                     }
                     break;
                 case _KEYWORD_BASE:
-                    _code_next(_thread, _cursor);
-                    if (_atom_get_code_current(*_cursor)) {
-                        _atom_set_code_next(*_cursor,
+                    _code_next(_thread);
+                    if (_atom_get_code_current(_thread->_scan_cursor)) {
+                        _atom_set_code_next(_thread->_scan_cursor,
                             (atom *) _thread->_page_main->_uniform_base);
                     } else {
-                        _atom_set_code_current(*_cursor,
+                        _atom_set_code_current(_thread->_scan_cursor,
                             (atom *) _thread->_page_main->_uniform_base);
                     }
                     size_t _r = _atom_get_reference(
                         (atom *) _thread->_page_main->_uniform_base);
                     _atom_set_reference(
                         (atom *) _thread->_page_main->_uniform_base, _r + 1);
-                    _code_auto(_cursor);
+                    _code_auto(_thread);
                     break;
                 case _KEYWORD_CANCEL: /* 清理当前行 */
-                    _code_clear_line(_thread, _cursor);
+                    _code_clear_line(_thread);
                     break;
                 case _KEYWORD_ACCESS:
                     /* 如果当前的游标是单独分支链表的头部，不允许增加连接 */
-                    if (_atom_allow_code_access(*_cursor)) {
+                    if (_atom_allow_code_access(_thread->_scan_cursor)) {
                         return;
-                    } else if (_atom_get_code_next(*_cursor)) {
-                        atom * _next = _atom_get_code_next(*_cursor);
+                    } else if (_atom_get_code_next(_thread->_scan_cursor)) {
+                        atom * _next = _atom_get_code_next(_thread->_scan_cursor);
                         if (_atom_allow_code_quick(_next)) {
                             if (_atom_get_type(_next) == _TYPE_COMMENT &&
                                     !_atom_get_code_current(_next)) {
@@ -406,22 +416,22 @@ static void _code_analyze(
                                     break;
                                 }
                             }
-                            *_cursor = _next;
+                            _thread->_scan_cursor = _next;
                         } else {
                             atom * _phrase =
                                 _code_allocate(_thread, _TYPE_PHRASE);
                             _atom_set_code_first(_phrase, _phrase);
-                            _atom_set_code_previous(_phrase, *_cursor);
-                            _atom_set_code_next(*_cursor, _phrase);
+                            _atom_set_code_previous(_phrase, _thread->_scan_cursor);
+                            _atom_set_code_next(_thread->_scan_cursor, _phrase);
                             _atom_set_code_current(_phrase, _next);
                             if (_code_check(_next)) {
                                 _atom_set_code_first(_next, _phrase);
                                 _atom_set_code_previous(_next, _phrase);
                             }
-                            *_cursor = _phrase;
+                            _thread->_scan_cursor = _phrase;
                        }
-                    } else if (_atom_get_code_current(*_cursor)) {
-                        atom * _current = _atom_get_code_current(*_cursor);
+                    } else if (_atom_get_code_current(_thread->_scan_cursor)) {
+                        atom * _current = _atom_get_code_current(_thread->_scan_cursor);
                         if (_atom_allow_code_quick(_current)) {
                             while (_atom_get_code_next(_current)) {
                                 atom * _temp = _atom_get_code_next(_current);
@@ -431,41 +441,41 @@ static void _code_analyze(
                                     break;
                                 }
                             }
-                            *_cursor = _current;
+                            _thread->_scan_cursor = _current;
                         } else {
                             atom * _phrase =
                                 _code_allocate(_thread, _TYPE_PHRASE);
                             _atom_set_code_first(_phrase, _phrase);
-                            _atom_set_code_previous(_phrase, *_cursor);
-                            _atom_set_code_current(*_cursor, _phrase);
+                            _atom_set_code_previous(_phrase, _thread->_scan_cursor);
+                            _atom_set_code_current(_thread->_scan_cursor, _phrase);
                             _atom_set_code_current(_phrase, _current);
                             if (_code_check(_current)) {
                                 _atom_set_code_first(_current, _phrase);
                                 _atom_set_code_previous(_current, _phrase);
                             }
-                            *_cursor = _phrase;
+                            _thread->_scan_cursor = _phrase;
                         }
                     } else {
                         return;
                     }
                     break;
                 case _KEYWORD_WORD:
-                    *_level = 1;
-                    *_max = 0;
+                    _thread->_scan_level = 1;
+                    _thread->_scan_max = 0;
                     for (; ; ) {
                         _code_read_one(); /* 读取下一个 */
                         // printf("read type first %zu\n", _type);
                         /* 分割符号表示开始记录 */
                         if (_type == _KEYWORD_SEPARATOR) {
-                            *_piece = 0;
+                            _thread->_scan_piece = 0;
                         } else if (_type == _KEYWORD_WORD) {
-                            *_level += 1;
+                            _thread->_scan_level += 1;
                             continue;
                         } else {
                             if (_type == _KEYWORD_TEXT) {
-                                *_piece = 1;
+                                _thread->_scan_piece = 1;
                             } else {
-                                *_piece = 2;
+                                _thread->_scan_piece = 2;
                             }
                             _code_concat(_words);
                         }
@@ -473,7 +483,7 @@ static void _code_analyze(
                         goto _start;
                     }
                 case _KEYWORD_ASSIST:
-                    if (_atom_allow_code_access(*_cursor)) {
+                    if (_atom_allow_code_access(_thread->_scan_cursor)) {
                         return;
                     } else {
                         _cache_push_uint8(_thread, _assist, _KEYWORD_ASSIST);

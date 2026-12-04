@@ -10,7 +10,7 @@ typedef struct {
     size_t _signature_count;
 } signature;
 
-static inline signature * _singature_initial(signature * _signature) {
+static inline signature * _signature_initial(signature * _signature) {
     _signature->_signature_count = 0;
     struct timespec _time = {0};
     clock_gettime(CLOCK_REALTIME, &_time);
@@ -22,7 +22,7 @@ static inline signature * _singature_initial(signature * _signature) {
 /* 纳秒的上限是 999999999 也就是小于 2 的 29 次方 */
 #define _SIGNATURE_NANO_LIMIT (1 << 30)
 
-static signature * _singature_generate(signature * _signature) {
+static signature * _signature_generate(signature * _signature) {
     if (_signature->_signature_count == -1) {
         _signature->_signature_count = 0; // 此时，需要重新记录时间
         struct timespec _time = {0};
@@ -38,7 +38,7 @@ static signature * _singature_generate(signature * _signature) {
             } else { /* 纳秒越界，暂停一纳秒再来 */
                 struct timespec _request = {0, 1}, _remain = {0};
                 nanosleep(&_request, &_remain);
-                _singature_generate(_signature);
+                _signature_generate(_signature);
             }
         } else {
             _signature->_signature_second = _time.tv_sec;
@@ -54,12 +54,15 @@ static signature * _singature_generate(signature * _signature) {
 
 /*
 python
-m = "0123456789-abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-"".join(b for (a, b) in sorted((((((1 + x) * x / 2) % 64) + (x / 64), m[x]) for x in range (64))))
-"01a2Ro3EfL4HBQb5vtjxm6rPKgzc7DGpZYOX8AWkJdVhn9NUuwFsCTy-eIqMSli_"
+
+m = "_0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+"".join(b for (a, b) in sorted((((((1 + x) * x / 2) % 64) + (x / 64), m[x])  \
+    for x in range (64))))
+
+"_0a1Ro2EfL3HBQb4vtjxm5rPKgzc6DGpZYOX7AWkJdVhn8NUuwFsCTy9eIqMSli-"
 */
 static char _signature_base64[64] =
-    "01a2Ro3EfL4HBQb5vtjxm6rPKgzc7DGpZYOX8AWkJdVhn9NUuwFsCTy-eIqMSli_";
+    "_0a1Ro2EfL3HBQb4vtjxm5rPKgzc6DGpZYOX7AWkJdVhn8NUuwFsCTy9eIqMSli-";
 
 #define _SIGNATURE_PASTE                                                     \
     for (int _m = 0; _m < 5; _m ++) {                                        \
@@ -92,7 +95,7 @@ static void _signature_string(signature * _signature, char * _out) {
 
 /*
 一个 signature 结构，占用三个指针，也就是 3*32 / 3*64 bits
-每 6 个 bits 可以转换为一个 base64 字符，所以转换后的文本长度如下
+每 6 个 bits 可以转换为一个 base64 字符，转换后的文本长度是两个指针长度
 */
 #define _SIGNATURE_SIZE (sizeof(size_t) * 8 * 3 / 6)
 

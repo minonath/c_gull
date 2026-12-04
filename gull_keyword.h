@@ -72,30 +72,44 @@ static void _keyword_default(
     va_end(_keywords);
 }
 
-static atom * _keyword_initial(page * _thread,
-        const unsigned * _charset, unsigned _charset_size,
-        unsigned * _range, size_t _range_size,
-        char ** _keyword, size_t _keyword_size) {
+// 小数点符号与连接关键词相同，有时需要屏蔽
+#define _DECIMAL_POINT '.'
+
+static inline void _keyword_dot(atom * _keywords, char _dot) {
+    atom * _keyword = _keywords;
+    for (;;) {
+        _keyword = _atom_get_keyword_next(_keyword);
+        if (_keyword == 0) return;
+        if (_atom_get_extra_used(_keyword) == 1) {
+            char * _keep = _atom_get_extra_address(_keyword);
+            if (_keep[0] == _dot) {
+                _atom_set_keyword_dot(_keywords, _keyword);
+                return;
+            }
+        }
+    }
+}
+
+static void _keyword_initial(
+        page * _process, char ** _keyword, size_t _keyword_size) {
+
+    page * _thread = _process->_uniform_builtins;
 
     atom * _list[_KEYWORD_LIMIT] = {0};
     atom * _link = 0;
     size_t _type, _max = 2;
-    atom * _records = _cache_allocate(_thread, sizeof(size_t));
-    atom * _texts = _cache_allocate(_thread, sizeof(size_t));
-    atom * _unicodes = _cache_allocate(_thread, sizeof(size_t));
-    atom * _bytes = _cache_allocate(_thread, sizeof(size_t));
+    atom * _records = _thread->_scan_string;
 
     for (int _i = 0; _i < _keyword_size; _i ++) {
         char * _one = _keyword[_i];
         if ((size_t) _one < _KEYWORD_LIMIT) {
             _type = (size_t) _one;
         } else {
-            _cache_push_multi(
-                _thread, _bytes, 1, strlen(_one), _one);
+            _text_initial_scan(_thread, 0, 0, _one, strlen(_one));
+            // _cache_push_multi(
+            //     _thread, _bytes, 1, strlen(_one), _one);
             for (; ; ) {
-                int _c = _text_read_char(
-                    _thread, _texts, _unicodes, _bytes, 0,
-                    _charset, _charset_size, _range, _range_size);
+                int _c = _text_read_char(_thread);
                 if (_c == -1) break;
                 _cache_push_uint8(_thread, _records, _c);
             }
@@ -111,11 +125,6 @@ static atom * _keyword_initial(page * _thread,
             if (_list[_type] == 0) _list[_type] = _a;
         }
     }
-
-    _cache_release_direct(_thread, _records);
-    _cache_release_direct(_thread, _texts);
-    _cache_release_direct(_thread, _unicodes);
-    _cache_release_direct(_thread, _bytes);
 
     _keyword_default(_thread, _list, &_link,
         _KEYWORD_SEPARATOR, 5, " ", "\\t", "\\n", "\\r", "\\r\\n");
@@ -165,36 +174,36 @@ static atom * _keyword_initial(page * _thread,
         (_KEYWORD_LIMIT - _KEYWORD_SEPARATOR) * sizeof(size_t));
     _atom_set_extra_used(_result, _max); /* 这是最大值 */
     _keyword_push(&_sorted, _result);
-    return _result;
+
+    _keyword_dot(_result, _DECIMAL_POINT);
+
+    _process->_uniform_keywords = _result;
 }
 
 /* 分析一段文本，获取下一个关键词类型， */
-static size_t _keyword_analyze(
-        page * _thread, atom * _texts, atom * _unicodes,
-        atom * _bytes, FILE * _file, const unsigned * _charset,
-        unsigned _charset_size, unsigned * _range, size_t _range_size,
-        atom * _keywords, atom * _analyze, atom * _temp) {
+/* 此函数会影响到 _scan_text _scan_unicode _scan_byte _scan_file */
+/* 以及 _scan_analyze _scan_temp */
+static size_t _keyword_analyze(page * _thread) {
+
+    atom * _analyze = _thread->_scan_analyze;
+    atom * _temp = _thread->_scan_temp;
 
     if (_atom_get_extra_used(_analyze) && !_atom_get_extra_used(_temp)) {
         return _cache_pop_uint8(_analyze);
     }
-    int _first = _text_read_char(
-        _thread, _texts, _unicodes, _bytes, _file,
-        _charset, _charset_size, _range, _range_size);
+    int _first = _text_read_char(_thread);
     if (_first == -1) return _KEYWORD_EOF;
     _cache_push_uint8(_thread, _analyze, _first);
-    atom * _k = _atom_get_keyword_next(_keywords);
+    atom * _k = _atom_get_keyword_next(_thread->_page_main->_uniform_keywords);
     _match:
     if (_first == ((unsigned char *) _atom_get_extra_address(_k))[0]) {
         for (int _i = 1; _i < _atom_get_extra_used(_k); _i ++) {
-            int _other = _text_read_char(
-                _thread, _texts, _unicodes, _bytes, _file,
-                _charset, _charset_size, _range, _range_size);
+            int _other = _text_read_char(_thread);
             if (_other == -1) {
                 goto _next;
             } if (_other != ((unsigned char *)
                     _atom_get_extra_address(_k))[_i]) {
-                _cache_push_uint8(_thread, _texts, _other);
+                _cache_push_uint8(_thread, _thread->_scan_text, _other);
                 goto _next;
             } else {
                 _cache_push_uint8(_thread, _analyze, _other);
@@ -205,8 +214,9 @@ static size_t _keyword_analyze(
     _next:
     if (_atom_get_extra_used(_analyze)) {
         _cache_push_multi(
-            _thread, _texts, 1, (size_t) _atom_get_extra_used(_analyze) - 1,
-            _atom_get_extra_address(_analyze) + 1);
+            _thread, _thread->_scan_text, 1,
+            _atom_get_extra_address(_analyze) + 1,
+            (size_t) _atom_get_extra_used(_analyze) - 1);
         _atom_set_extra_used(_analyze, 1);
     }
     if (_atom_get_keyword_next(_k)) {
@@ -217,9 +227,7 @@ static size_t _keyword_analyze(
     _cache_push_uint8(_thread, _temp,
         ((unsigned char *)_atom_get_extra_address(_analyze))[0]);
     _cache_clear(_analyze);
-    size_t _toword = _keyword_analyze(
-            _thread, _texts, _unicodes, _bytes, _file, _charset,
-            _charset_size, _range, _range_size, _keywords, _analyze, _temp);
+    size_t _toword = _keyword_analyze(_thread);
     if (_toword != _KEYWORD_TEXT) {
         // printf("text assemble %zu %p <%s>\n",
         //     _toword, _analyze->text_length, _analyze->extra_address);

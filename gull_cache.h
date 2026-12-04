@@ -12,7 +12,7 @@ static inline atom * _cache_allocate(page * _thread, size_t _size) {
 }
 
 static inline atom * _cache_with(
-        page * _thread, size_t _reserve, size_t _size, char * _initial) {
+        page * _thread, size_t _reserve, char * _initial, size_t _size) {
     atom * _cache = _page_allocate_bind(_thread, _TYPE_CACHE, _size);
     _atom_set_extra_used(_cache, _size);
     char * _address = _atom_get_extra_address(_cache);
@@ -103,7 +103,7 @@ static inline unsigned _cache_pop_uint32(atom * _cache) {
 }
 
 static inline void _cache_push_multi(page * _thread,
-        atom * _cache, size_t _reserve, size_t _size, char * _buffer) {
+        atom * _cache, size_t _reserve, char * _buffer, size_t _size) {
     size_t _old = _atom_get_extra_used(_cache);
     size_t _new = _old + _size;
     _cache_expand(_thread, _cache, _new);
@@ -121,6 +121,7 @@ static inline void _cache_push_multi(page * _thread,
     }
 }
 
+/* 通常情况下，统一将值放到缓存后面一个位置，这里因为不定长，所以提前 */
 static inline void _cache_push_multi2(
         page * _thread, atom * _cache, size_t _reserve, size_t _size, ...) {
     size_t _old = _atom_get_extra_used(_cache);
@@ -415,6 +416,66 @@ static inline void _cache_concat(page * _thread, atom * _cache, atom * _other) {
 
     for (size_t _i = 0; _i < _size;) {
         _address[_old ++] = _buffer[_i ++];
+    }
+}
+
+static inline void _thread_initial_cache(page * _thread) {
+    // if (_thread->_scan_byte == 0)
+    //     _thread->_scan_byte = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_unicode == 0)
+        _thread->_scan_unicode = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_text == 0)
+        _thread->_scan_text = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_analyze == 0)
+        _thread->_scan_analyze = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_temp == 0)
+        _thread->_scan_temp = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_number == 0)
+        _thread->_scan_number = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_string == 0)
+        _thread->_scan_string = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_assist == 0)
+        _thread->_scan_assist = _cache_allocate(_thread, sizeof(size_t));
+    if (_thread->_scan_words == 0)
+        _thread->_scan_words = _cache_allocate(_thread, sizeof(size_t));
+}
+
+static inline void _thread_release_cache(page * _thread) {
+    // if (_thread->_scan_byte) {
+    //     _cache_release_direct(_thread, _thread->_scan_byte);
+    //     _thread->_scan_byte = 0;
+    // }
+    if (_thread->_scan_unicode) {
+        _cache_release_direct(_thread, _thread->_scan_unicode);
+        _thread->_scan_unicode = 0;
+    }
+    if (_thread->_scan_text) {
+        _cache_release_direct(_thread, _thread->_scan_text);
+        _thread->_scan_text = 0;
+    }
+    if (_thread->_scan_analyze) {
+        _cache_release_direct(_thread, _thread->_scan_analyze);
+        _thread->_scan_analyze = 0;
+    }
+    if (_thread->_scan_temp) {
+        _cache_release_direct(_thread, _thread->_scan_temp);
+        _thread->_scan_temp = 0;
+    }
+    if (_thread->_scan_number) {
+        _cache_release_direct(_thread, _thread->_scan_number);
+        _thread->_scan_number = 0;
+    }
+    if (_thread->_scan_string) {
+        _cache_release_direct(_thread, _thread->_scan_string);
+        _thread->_scan_string = 0;
+    }
+    if (_thread->_scan_assist) {
+        _cache_release_direct(_thread, _thread->_scan_assist);
+        _thread->_scan_assist = 0;
+    }
+    if (_thread->_scan_words) {
+        _cache_release_direct(_thread, _thread->_scan_words);
+        _thread->_scan_words = 0;
     }
 }
 
